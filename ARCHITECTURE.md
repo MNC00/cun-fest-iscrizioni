@@ -41,7 +41,7 @@ Crea `Famiglia` + `Partecipante`(i), poi calcola i prezzi applicabili e rialline
 Da date arrivo/partenza + pasti dovuti + tariffa attiva della fascia → `prezzo_lordo`, sconto età, `prezzo_netto`. Applica il tetto di spesa della fascia. Scrive un `LogEvento` e fa il commit. Ogni chiamata è seguita da `sincronizza_pagamento()` per allineare l'importo dovuto.
 
 **Report pasti** (`genera_report_pasti`, in `calcolo.py`)
-Per ogni partecipante attivo, `calcola_pasti_per_giorno()` determina i pasti dovuti giorno per giorno (stessa logica del calcolo prezzo, a granularità giornaliera); i conteggi vengono aggregati sull'intero intervallo di date del festival.
+Per ogni partecipante con iscrizione non annullata e date di arrivo e partenza presenti, anche se `Da_calcolare`, `calcola_pasti_per_giorno()` determina i pasti dovuti giorno per giorno (stessa logica del calcolo prezzo, a granularità giornaliera); i conteggi vengono aggregati sull'intero intervallo di date del festival.
 
 **Email** (`app/email_service.py`)
 Funzioni `costruisci_email_*` generano `{oggetto, html, testo}` per i vari casi, fedeli nei contenuti al vecchio sistema Apps Script. La conferma d'iscrizione è aggregata per invio; gli aggiornamenti prezzo restano per singolo partecipante. `invia_email()` usa la Gmail API con OAuth. Il consenso richiesto include `gmail.send` e `drive.file`; il refresh token si ottiene con `scripts/gmail_oauth_setup.py`. Errori email vengono loggati senza bloccare l'operazione DB già commit-ata.
