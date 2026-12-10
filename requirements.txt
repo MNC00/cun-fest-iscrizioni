@@ -11,3 +11,4 @@ jinja2
 python-multipart
 email-validator
 itsdangerous
+tzdata; sys_platform == "win32"

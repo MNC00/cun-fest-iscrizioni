@@ -87,6 +87,48 @@ Supabase resta lo storage privato usato dall'app. Se la copia Drive fallisce, il
 
 Ogni azione rilevante viene tracciata in `log_eventi`.
 
+## Controllo stagionale Supabase
+
+Il workflow predisposto in `.github/workflows/controllo-stagionale.yml` prova a
+ridurre il rischio che Supabase Free vada in pausa per inattività. Non mantiene
+Render sempre attivo e **non garantisce** che Supabase consideri sufficiente
+l'attività. GitHub può ritardare o saltare le esecuzioni.
+
+- Pianificazione: 08:17, 14:17 e 20:17, ora italiana, dal 1° gennaio al
+  30 agosto inclusi, ogni anno. Fuori periodo non vengono avviate richieste
+  ai servizi, anche se un job è in ritardo.
+- Il controllo richiede `/iscriviti`, che attualmente legge i periodi dal
+  database. Accetta solo una pagina completa con il form riconoscibile, non
+  segue redirect e non pubblica la risposta nei log. Se il form cambia,
+  occorre aggiornare il controllo e le relative prove.
+- Sono previsti fino a tre tentativi di 60 secondi, separati da 20 secondi.
+  Un errore è visibile in **Actions** su GitHub; le notifiche email dipendono
+  dalle impostazioni personali e non sono garantite.
+
+**Prima della pubblicazione o attivazione serve una decisione esplicita:**
+un workflow pubblicato sul ramo predefinito potrebbe iniziare a essere
+eseguito secondo la pianificazione. Dopo l'approvazione, in **Settings →
+Secrets and variables → Actions → Variables** si configura la variabile di
+repository `CUN_FEST_URL` con l'indirizzo HTTPS pubblico di base dell'app,
+ad esempio `https://esempio.invalid`. Non inserire credenziali, parametri o
+percorsi. Senza una variabile valida il controllo fallisce senza chiamate.
+Non sono richieste credenziali Supabase a GitHub.
+
+Per sospendere il controllo, un responsabile può disabilitare il workflow
+nella pagina **Actions**; i workflow pianificati di repository pubbliche
+possono anche essere disabilitati da GitHub dopo 60 giorni di inattività
+della repository. Consultare periodicamente gli esiti.
+
+Se Supabase è già in pausa, il controllo non lo riattiva: accedere al pannello
+Supabase e seguire le istruzioni disponibili per ripristinare manualmente il
+progetto. Un esito positivo non certifica tutte le funzionalità dell'app.
+
+I runner standard di GitHub Actions sono generalmente gratuiti per repository
+pubbliche; restano da verificare quote, fatturazione e disponibilità effettive.
+Le richieste possono risvegliare Render e consumare risorse del relativo piano.
+Le prove locali su Windows usano `tzdata`, incluso in `requirements.txt` solo
+per Windows, per riconoscere il fuso italiano.
+
 ## Script di supporto
 
 - `scripts/crea_operatore.py` — crea/aggiorna un account operatore (password, nome, stato attivo).
