@@ -22,6 +22,25 @@ uvicorn app.main:app --reload
 
 App su `http://127.0.0.1:8000`.
 
+## Test locali isolati
+
+Da PowerShell, con le dipendenze già presenti nell'ambiente virtuale:
+
+```powershell
+.\.venv\Scripts\python.exe -I -B tests\esegui_isolati.py
+```
+
+Il comando pulisce le variabili ereditate, disabilita il caricamento di
+`.env`, configura SQLite in memoria e blocca connessioni e processi esterni
+tramite le normali API Python. I test devono usare dati inventati e simulare
+le integrazioni. Per un solo file si può aggiungere, ad esempio,
+`test_report_pasti_template.py` come argomento.
+
+Queste protezioni non costituiscono una sandbox del sistema operativo: non
+impediscono ogni possibile accesso effettuato da codice nativo o con altri
+meccanismi. Esaminare i test e verificare separatamente il contesto prima di
+eseguire codice non noto; il comando non avvia il server dell'app.
+
 ## Variabili d'ambiente (`.env`)
 
 | Variabile | Descrizione |
@@ -86,6 +105,60 @@ Supabase resta lo storage privato usato dall'app. Se la copia Drive fallisce, il
 - **Configurazione** (`/configurazione`, solo operatori amministratori — flag `Operatore.is_admin`): gestione di date evento, tariffe e account operatore da interfaccia web.
 
 Ogni azione rilevante viene tracciata in `log_eventi`.
+
+## Accoglienza durante l'avvio di Render
+
+La pagina in `accoglienza/` è progettata per essere pubblicata separatamente
+come Render Static Site. Quando viene aperta tenta subito di contattare
+`/stato-avvio`, anche fuori dalla fascia dei ping; se riconosce l'app, apre
+la homepage. Dopo 120 secondi offre **Riprova** e un collegamento diretto,
+disponibile anche senza JavaScript. I link esistenti all'app non cambiano.
+
+Lo stato è un piccolo JSON senza dati personali e non legge il database:
+indica che l'app ha risposto, **non** che Supabase o le iscrizioni funzionino.
+L'app ammette la lettura dal browser solo dall'origine HTTPS configurata con
+`ORIGINE_ACCOGLIENZA`, ad esempio `https://accoglienza.esempio.invalid`
+senza percorso né barra finale. Senza questa variabile non viene abilitato
+l'accesso da altre origini; una configurazione non valida produce un errore
+sulla rotta di stato. CORS non è un'autenticazione.
+
+La preparazione del sito richiede Python e la variabile `CUN_FEST_URL` con
+l'indirizzo HTTPS base pubblico dell'app, senza credenziali, percorso o
+parametri. Il comando `python -m scripts.prepara_accoglienza` genera i file
+in `dist/accoglienza`, inserendo l'indirizzo anche nel link senza JavaScript;
+una configurazione assente o non valida interrompe la preparazione. Il
+comando non pubblica né contatta servizi. Verificare che l'ambiente di build
+del sito statico disponga di Python prima di configurarlo.
+
+Creare il sito statico, impostare variabili sui servizi e pubblicare
+richiedono una conferma esplicita separata. Il sito pubblico potrebbe essere
+visitato e risvegliare il web service anche fuori stagione o prima della
+diffusione del link. Verificare preventivamente quote e possibili costi.
+
+## Attività stagionale Render
+
+Il workflow separato `.github/workflows/attivita-stagionale-render.yml` è
+predisposto per contattare la homepage ogni 10 minuti dalle 08:00 incluse
+alle 22:00 escluse, ora italiana, dal 1° gennaio al 30 agosto inclusi. Una
+guardia ricontrolla l'orario prima della richiesta: un job ritardato fuori
+fascia non contatta Render. È previsto un solo tentativo, con tempo massimo;
+non è previsto un avvio manuale fuori fascia.
+
+Il controllo usa la variabile GitHub `CUN_FEST_URL` già descritta per il
+controllo Supabase. Non invia credenziali, non segue redirect e non pubblica
+la risposta nei log. Un contatto HTTP riuscito **non prova** che l'app sia
+pronta: potrebbe rispondere una pagina intermedia di Render. Non prova nemmeno
+che Supabase sia disponibile. Errori e timeout sono segnalati nel job; GitHub
+può ritardare, saltare o disabilitare esecuzioni programmate.
+
+Sono previsti circa 84 ping al giorno; 14 ore giornaliere per 31 giorni
+equivalgono a circa 434 ore, più il tempo dopo l'ultimo ping, altre visite e
+altri servizi nel workspace. Sono stime, non quote disponibili o garanzie di
+assenza di costi. Controllare i limiti e i consumi effettivi prima di
+un'eventuale attivazione. Pubblicare il workflow sul ramo predefinito può
+attivare automaticamente la programmazione: occorre una conferma esplicita
+separata. Per sospenderlo, un responsabile può disabilitarlo da **Actions**.
+Il controllo stagionale Supabase rimane indipendente.
 
 ## Controllo stagionale Supabase
 

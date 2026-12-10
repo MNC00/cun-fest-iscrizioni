@@ -1,0 +1,22 @@
+name: Attività stagionale Render
+
+on:
+  schedule:
+    - cron: '*/10 8-21 * 1-7 *'
+      timezone: Europe/Rome
+    - cron: '*/10 8-21 1-30 8 *'
+      timezone: Europe/Rome
+
+permissions:
+  contents: read
+
+jobs:
+  contatto:
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Scarica il codice
+        uses: actions/checkout@v4
+      - name: Contatta la homepage Render
+        env:
+          CUN_FEST_URL: ${{ vars.CUN_FEST_URL }}
+        run: python3 -I -B scripts/controllo_render.py

@@ -2,11 +2,11 @@ from datetime import date, datetime, timedelta
 import logging
 import os
 import uuid
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from dotenv import load_dotenv
 from fastapi import Depends, FastAPI, File, Form, HTTPException, Request, UploadFile
-from fastapi.responses import RedirectResponse, Response, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, func, or_
@@ -187,6 +187,36 @@ def read_root(request: Request):
         request=request,
         name="base.html",
         context={"title": "CUN Fest"},
+    )
+
+
+@app.get("/stato-avvio")
+async def stato_avvio(request: Request):
+    origine = os.getenv("ORIGINE_ACCOGLIENZA", "")
+    if origine:
+        try:
+            parti = urlsplit(origine)
+            if (
+                parti.scheme != "https"
+                or not parti.hostname
+                or parti.username is not None
+                or parti.password is not None
+                or parti.path
+                or parti.query
+                or parti.fragment
+                or any(carattere.isspace() or carattere in "?#\\" for carattere in origine)
+            ):
+                raise ValueError
+            _ = parti.port
+        except ValueError:
+            raise RuntimeError("ORIGINE_ACCOGLIENZA deve essere un'origine HTTPS senza percorso o credenziali") from None
+
+    headers = {"Cache-Control": "no-store", "Vary": "Origin"}
+    if origine and request.headers.get("origin") == origine:
+        headers["Access-Control-Allow-Origin"] = origine
+    return JSONResponse(
+        {"servizio": "cun-fest-iscrizioni", "stato": "pronto"},
+        headers=headers,
     )
 
 
