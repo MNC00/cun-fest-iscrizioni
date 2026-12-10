@@ -95,8 +95,8 @@ Render sempre attivo e **non garantisce** che Supabase consideri sufficiente
 l'attività. GitHub può ritardare o saltare le esecuzioni.
 
 - Pianificazione: 08:17, 14:17 e 20:17, ora italiana, dal 1° gennaio al
-  30 agosto inclusi, ogni anno. Fuori periodo non vengono avviate richieste
-  ai servizi, anche se un job è in ritardo.
+  30 agosto inclusi, ogni anno. Fuori periodo le esecuzioni programmate non
+  avviano richieste ai servizi, anche se un job è in ritardo.
 - Il controllo richiede `/iscriviti`, che attualmente legge i periodi dal
   database. Accetta solo una pagina completa con il form riconoscibile, non
   segue redirect e non pubblica la risposta nei log. Se il form cambia,
@@ -113,6 +113,21 @@ repository `CUN_FEST_URL` con l'indirizzo HTTPS pubblico di base dell'app,
 ad esempio `https://esempio.invalid`. Non inserire credenziali, parametri o
 percorsi. Senza una variabile valida il controllo fallisce senza chiamate.
 Non sono richieste credenziali Supabase a GitHub.
+
+### Avvio manuale
+
+Dopo la pubblicazione del workflow aggiornato, dalla scheda **Actions**
+seleziona **Controllo stagionale database**, poi **Run workflow**. Durante la
+stagione puoi avviarlo senza selezionare altre opzioni. Fuori stagione, per
+effettuare una prova reale devi selezionare **Consento il controllo reale fuori
+stagione** e confermare **Run workflow**: la scelta è disattivata inizialmente
+e vale solo per quell'esecuzione. Senza la spunta, il job segnala l'assenza
+di conferma e non contatta i servizi.
+
+L'avvio manuale può risvegliare Render, leggere il database di produzione e
+consumare risorse del piano. Le richieste restano soggette ai limiti e alle
+protezioni descritti sopra; la prova non garantisce che Supabase eviti la
+pausa. Controlla l'esito nella pagina dell'esecuzione su GitHub.
 
 Per sospendere il controllo, un responsabile può disabilitare il workflow
 nella pagina **Actions**; i workflow pianificati di repository pubbliche

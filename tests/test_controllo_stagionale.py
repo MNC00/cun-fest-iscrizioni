@@ -1,5 +1,6 @@
 import contextlib
 import io
+import os
 import re
 import runpy
 import subprocess
@@ -89,6 +90,19 @@ class PaginaTests(unittest.TestCase):
 
 
 class ProgrammazioneTests(unittest.TestCase):
+    def test_workflow_espone_conferma_manuale_non_preselezionata(self):
+        workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "controllo-stagionale.yml"
+        testo = workflow.read_text(encoding="utf-8")
+        self.assertRegex(
+            testo,
+            r"(?s)workflow_dispatch:\s+inputs:\s+conferma_fuori_stagione:"
+            r".*?type: boolean\s+required: true\s+default: false",
+        )
+        self.assertIn(
+            "CUN_FEST_CONFERMA_FUORI_STAGIONE: ${{ inputs.conferma_fuori_stagione }}",
+            testo,
+        )
+
     def test_programmazione_workflow_per_tutti_i_giorni_di_un_anno_bisestile(self):
         workflow = Path(__file__).resolve().parents[1] / ".github" / "workflows" / "controllo-stagionale.yml"
         testo = workflow.read_text(encoding="utf-8")
@@ -182,6 +196,84 @@ class ControlloTests(unittest.TestCase):
         with patch.object(controllo_stagionale, "adesso", return_value=datetime(2028, 9, 1, tzinfo=timezone.utc)):
             self.assertEqual(controllo_stagionale.esegui(URL_FITTIZIO), 0)
         self.run.assert_not_called()
+
+    def test_avvii_manuali_e_programmati_conferma_fuori_periodo(self):
+        self.ora.stop()
+        casi = (
+            ("workflow_dispatch", False, 1, 0),
+            ("workflow_dispatch", True, 0, 1),
+            ("schedule", True, 0, 0),
+            ("schedule", False, 0, 0),
+        )
+        with patch.object(controllo_stagionale, "adesso", return_value=datetime(2028, 9, 1, tzinfo=timezone.utc)):
+            for evento, conferma, esito, chiamate in casi:
+                self.run.reset_mock()
+                self.run.return_value = SimpleNamespace(returncode=0)
+                with self.subTest(evento=evento, conferma=conferma):
+                    with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                        self.assertEqual(
+                            controllo_stagionale.esegui(URL_FITTIZIO, evento, conferma), esito
+                        )
+                    self.assertEqual(self.run.call_count, chiamate)
+
+    def test_avvio_manuale_in_stagione_non_richiede_conferma(self):
+        self.run.return_value = SimpleNamespace(returncode=0)
+        with contextlib.redirect_stdout(io.StringIO()):
+            self.assertEqual(controllo_stagionale.esegui(URL_FITTIZIO, "workflow_dispatch", False), 0)
+        self.run.assert_called_once()
+
+    def test_valori_github_passano_dal_workflow_al_controllo(self):
+        script = Path(controllo_stagionale.__file__)
+        casi = (
+            ("workflow_dispatch", "true", 0, 1),
+            ("workflow_dispatch", "false", 1, 0),
+            ("schedule", "true", 0, 0),
+        )
+        for evento, conferma, esito, chiamate in casi:
+            self.run.reset_mock()
+            self.run.return_value = SimpleNamespace(returncode=0)
+            ambiente = {
+                "CUN_FEST_URL": URL_FITTIZIO,
+                "GITHUB_EVENT_NAME": evento,
+                "CUN_FEST_CONFERMA_FUORI_STAGIONE": conferma,
+            }
+            with (
+                self.subTest(evento=evento, conferma=conferma),
+                patch.dict(os.environ, ambiente, clear=True),
+                patch("sys.argv", [str(script)]),
+                patch("datetime.datetime") as data,
+                contextlib.redirect_stdout(io.StringIO()),
+                contextlib.redirect_stderr(io.StringIO()),
+            ):
+                data.now.return_value = datetime(2028, 9, 1, tzinfo=timezone.utc)
+                with self.assertRaises(SystemExit) as uscita:
+                    runpy.run_path(str(script), run_name="__main__")
+            self.assertEqual(uscita.exception.code, esito)
+            self.assertEqual(self.run.call_count, chiamate)
+
+    def test_deroga_vale_anche_per_tentativi_dopo_fine_periodo(self):
+        self.ora.stop()
+        self.run.side_effect = [SimpleNamespace(returncode=1), SimpleNamespace(returncode=0)]
+        istanti = [
+            datetime(2028, 8, 30, 21, 59, tzinfo=timezone.utc),
+            datetime(2028, 8, 30, 22, 0, tzinfo=timezone.utc),
+        ]
+        with patch.object(controllo_stagionale, "adesso", side_effect=istanti):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertEqual(controllo_stagionale.esegui(URL_FITTIZIO, "workflow_dispatch", True), 0)
+        self.assertEqual(self.run.call_count, 2)
+
+    def test_avvio_manuale_senza_deroga_non_riprova_dopo_fine_periodo(self):
+        self.ora.stop()
+        self.run.return_value = SimpleNamespace(returncode=1)
+        istanti = [
+            datetime(2028, 8, 30, 21, 59, tzinfo=timezone.utc),
+            datetime(2028, 8, 30, 22, 0, tzinfo=timezone.utc),
+        ]
+        with patch.object(controllo_stagionale, "adesso", side_effect=istanti):
+            with contextlib.redirect_stdout(io.StringIO()), contextlib.redirect_stderr(io.StringIO()):
+                self.assertNotEqual(controllo_stagionale.esegui(URL_FITTIZIO, "workflow_dispatch", False), 0)
+        self.assertEqual(self.run.call_count, 1)
 
     def test_non_riprova_dopo_la_fine_del_periodo(self):
         self.ora.stop()

@@ -25,6 +25,30 @@ Il sistema MUST programmare tre controlli al giorno dal 1° gennaio al 30 agosto
 - **WHEN** un'esecuzione programmata viene avviata o ritardata fuori dal periodo attivo
 - **THEN** non effettua richieste a Render o Supabase
 
+### Requirement: Avvio manuale controllato
+
+Il sistema MUST consentire l'avvio manuale del controllo da GitHub Actions. Fuori dal periodo attivo MUST effettuare richieste solo se l'utente ha esplicitamente selezionato la relativa conferma per quella esecuzione. La conferma MUST essere disattivata per impostazione iniziale e MUST NOT consentire deroghe alle esecuzioni programmate.
+
+#### Scenario: Avvio manuale durante il periodo attivo
+
+- **WHEN** un utente avvia manualmente il controllo durante il periodo attivo
+- **THEN** il sistema tenta il controllo senza richiedere la conferma fuori stagione
+
+#### Scenario: Avvio manuale fuori periodo confermato
+
+- **WHEN** un utente avvia manualmente il controllo fuori periodo selezionando la conferma esplicita
+- **THEN** il sistema tenta il controllo per quella esecuzione applicando le stesse protezioni e limiti degli altri controlli
+
+#### Scenario: Avvio manuale fuori periodo senza conferma
+
+- **WHEN** un utente avvia manualmente il controllo fuori periodo senza selezionare la conferma
+- **THEN** il job segnala il mancato consenso e non effettua richieste a Render o Supabase
+
+#### Scenario: Esecuzione programmata con conferma non applicabile
+
+- **WHEN** un'esecuzione programmata viene avviata fuori periodo, anche in presenza di un valore di conferma
+- **THEN** non effettua richieste a Render o Supabase
+
 ### Requirement: Esito attendibile del controllo
 
 Il controllo MUST segnalare successo soltanto se verifica che l'applicazione abbia elaborato una richiesta che legge il database.

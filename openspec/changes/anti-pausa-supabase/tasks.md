@@ -17,6 +17,12 @@
 
 - [x] 3.1 Eseguire i test pertinenti dopo il precontrollo, validare la modifica OpenSpec e rivedere il diff; riferire risultati e limiti senza chiamare servizi reali.
 
+## 4. Avvio manuale controllato
+
+- [x] 4.1 Aggiungere l'avvio manuale con conferma fuori stagione disattivata per impostazione iniziale; applicare la deroga soltanto a un evento manuale esplicitamente confermato.
+- [x] 4.2 Verificare con date e risposte simulate gli avvii manuali in stagione e fuori stagione, con e senza conferma, e l'impossibilità per gli avvii programmati di usare la deroga; mantenere i controlli prima di ogni tentativo.
+- [x] 4.3 Aggiornare la guida con l'uso del pulsante, la conferma fuori stagione, i rischi e i limiti; eseguire le verifiche locali isolate e validare OpenSpec senza chiamate reali.
+
 ## Workflow follow-up
 
 - Presentare il risultato e ottenere una conferma separata prima di pubblicare o attivare il workflow e prima di chiamate ai servizi reali.

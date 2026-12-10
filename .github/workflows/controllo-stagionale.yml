@@ -1,6 +1,13 @@
 name: Controllo stagionale database
 
 on:
+  workflow_dispatch:
+    inputs:
+      conferma_fuori_stagione:
+        description: 'Consento il controllo reale fuori stagione'
+        type: boolean
+        required: true
+        default: false
   schedule:
     - cron: '17 8,14,20 * 1-7 *'
       timezone: Europe/Rome
@@ -19,4 +26,5 @@ jobs:
       - name: Controlla la pagina di iscrizione
         env:
           CUN_FEST_URL: ${{ vars.CUN_FEST_URL }}
+          CUN_FEST_CONFERMA_FUORI_STAGIONE: ${{ inputs.conferma_fuori_stagione }}
         run: python3 -I -B scripts/controllo_stagionale.py

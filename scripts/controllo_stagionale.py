@@ -89,16 +89,20 @@ def controlla_pagina(url):
         return False
 
 
-def esegui(url):
+def esegui(url, evento="schedule", conferma_fuori_stagione=False):
     try:
         destinazione = url_iscrizione(url)
     except ValueError as errore:
         print(str(errore), file=sys.stderr)
         return 1
 
+    deroga = evento == "workflow_dispatch" and conferma_fuori_stagione is True
     for tentativo in range(1, 4):
-        if not in_periodo(adesso()):
+        if not in_periodo(adesso()) and not deroga:
             if tentativo == 1:
+                if evento == "workflow_dispatch":
+                    print("Fuori stagione: conferma esplicita necessaria.", file=sys.stderr)
+                    return 1
                 print("Fuori dal periodo attivo: nessun controllo eseguito.")
                 return 0
             print("Periodo terminato prima del completamento del controllo.", file=sys.stderr)
@@ -131,4 +135,11 @@ if __name__ == "__main__":
         sys.exit(0 if controlla_pagina(sys.argv[2]) else 1)
     if len(sys.argv) != 1:
         sys.exit("Argomenti non validi")
-    sys.exit(esegui(os.environ.get("CUN_FEST_URL", "")))
+    conferma = os.environ.get("CUN_FEST_CONFERMA_FUORI_STAGIONE", "")
+    if conferma not in ("", "false", "true"):
+        sys.exit("Valore di conferma fuori stagione non valido")
+    sys.exit(esegui(
+        os.environ.get("CUN_FEST_URL", ""),
+        evento=os.environ.get("GITHUB_EVENT_NAME", "schedule"),
+        conferma_fuori_stagione=conferma == "true",
+    ))

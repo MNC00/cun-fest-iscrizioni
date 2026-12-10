@@ -7,9 +7,10 @@ Un progetto Supabase gratuito può essere messo in pausa per scarsa attività de
 ## What Changes
 
 - Proporre un controllo automatico tramite GitHub Actions tre volte al giorno, dal 1° gennaio al 30 agosto inclusi, ogni anno.
+- Consentire l'avvio manuale da GitHub Actions; fuori stagione richiedere una conferma esplicita per ogni esecuzione.
 - Usare l'ora italiana e segnalare i controlli falliti, senza presentare la risposta di risveglio di Render come prova di accesso al database.
 - Prevedere il ripristino manuale di Supabase se è già in pausa; l'automazione non garantisce di impedirne la pausa.
-- Non effettuare controlli verso i servizi fuori periodo e non introdurre chiamate frequenti per mantenere sveglio Render.
+- Non effettuare controlli programmati fuori periodo né controlli manuali fuori periodo senza conferma; non introdurre chiamate frequenti per mantenere sveglio Render.
 
 ## Capabilities
 
