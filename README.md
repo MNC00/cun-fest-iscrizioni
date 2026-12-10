@@ -6,6 +6,10 @@ App FastAPI per la gestione delle iscrizioni al CUN Fest: form pubblico di iscri
 
 Python 3, FastAPI, SQLAlchemy, PostgreSQL (Supabase) + Supabase Storage (ricevute di pagamento), Jinja2 + Bootstrap, Gmail API via OAuth2 (email transazionali).
 
+## Interfaccia
+
+Le pagine pubbliche e l'area operatori condividono l'identità grafica PgSTIMM. I loghi sono risorse locali in `static/img/`; Bootstrap continua a essere caricato dal CDN indicato nei template.
+
 ## Setup locale
 
 ```bash

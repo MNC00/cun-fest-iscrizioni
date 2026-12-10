@@ -227,3 +227,352 @@ body {
 		padding-top: 0.15rem;
 	}
 }
+
+.public-page,
+.operator-page {
+	--public-blue: #234a87;
+	--public-ink: #1d3557;
+	--public-muted: #485e79;
+	background: linear-gradient(160deg, #f1f5fb, #f9f7f2) !important;
+	color: var(--public-ink);
+	min-height: 100vh;
+	min-width: 0;
+}
+
+.public-page a:not(.btn),
+.operator-page a:not(.btn) {
+	color: var(--public-blue);
+}
+
+.public-nav {
+	background: #fff;
+	border-bottom: 1px solid #dce5f1;
+	box-shadow: 0 3px 16px rgba(29, 53, 87, 0.06);
+	padding-block: 0.6rem;
+}
+
+.public-brand {
+	display: inline-flex;
+	align-items: center;
+	gap: 0.75rem;
+	margin-right: 1.5rem;
+	color: #1d3557;
+}
+
+.public-brand-logo {
+	display: block;
+	width: 56px;
+	height: 56px;
+	object-fit: contain;
+}
+
+.public-brand-text {
+	display: flex;
+	flex-direction: column;
+	font-size: 0.78rem;
+	line-height: 1.25;
+	color: #485e79;
+}
+
+.public-brand-text strong {
+	color: #1d3557;
+	font-size: 1.1rem;
+}
+
+.public-nav .navbar-nav {
+	gap: 0.25rem;
+}
+
+.public-nav .nav-link {
+	border-radius: 0.6rem;
+	color: #344c6b;
+	font-weight: 600;
+	padding: 0.6rem 0.85rem;
+}
+
+.public-nav .nav-link:hover,
+.public-nav .nav-link.active {
+	background: #eaf0fa;
+	color: #173d76;
+}
+
+.public-main {
+	padding-block: clamp(2.5rem, 6vw, 5rem);
+}
+
+.welcome-card {
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	gap: 1.5rem;
+	max-width: 1100px;
+	margin-inline: auto;
+	padding: clamp(1.5rem, 5vw, 4rem);
+	background: linear-gradient(135deg, #fff 60%, #f0f5fc);
+	border: 1px solid #dce5f1;
+	border-radius: 1.5rem;
+	box-shadow: 0 16px 45px rgba(29, 53, 87, 0.08);
+	text-align: center;
+}
+
+.welcome-visual {
+	display: grid;
+	place-items: center;
+	width: min(100%, 14rem);
+	aspect-ratio: 1;
+	margin-inline: auto;
+	background: #e7effb;
+	border: 1px solid #d5e2f5;
+	border-radius: 0.5rem;
+}
+
+.welcome-logo {
+	display: block;
+	width: 78%;
+	height: auto;
+}
+
+.public-eyebrow {
+	color: var(--public-blue);
+	font-size: 0.8rem;
+	font-weight: 700;
+	letter-spacing: 0.08em;
+}
+
+.welcome-card h1 {
+	color: var(--public-ink);
+	font-size: clamp(2rem, 5vw, 3.5rem);
+	font-weight: 700;
+	letter-spacing: -0.035em;
+}
+
+.welcome-lead {
+	color: var(--public-ink);
+	font-size: clamp(1.15rem, 2vw, 1.45rem);
+	font-weight: 600;
+	margin-top: 1rem;
+}
+
+.welcome-intro {
+	color: var(--public-muted);
+	font-size: 1.1rem;
+	margin-bottom: 1.75rem;
+}
+
+.public-page .btn-success,
+.public-page .btn-primary,
+.operator-page .btn-success,
+.operator-page .btn-primary {
+	--bs-btn-bg: #234a87;
+	--bs-btn-border-color: #234a87;
+	--bs-btn-hover-bg: #193969;
+	--bs-btn-hover-border-color: #193969;
+	--bs-btn-active-bg: #17345e;
+	--bs-btn-active-border-color: #17345e;
+}
+
+.public-page .btn-outline-danger,
+.operator-page .btn-outline-danger {
+	--bs-btn-color: #a51d2d;
+	--bs-btn-border-color: #a51d2d;
+	--bs-btn-hover-bg: #a51d2d;
+	--bs-btn-hover-border-color: #a51d2d;
+	--bs-btn-active-bg: #851724;
+	--bs-btn-active-border-color: #851724;
+}
+
+.public-cta {
+	font-weight: 600;
+	padding: 0.8rem 1.3rem;
+}
+
+.public-page :focus-visible,
+.operator-page :focus-visible {
+	outline: 3px solid #1b4f98;
+	outline-offset: 3px;
+}
+
+.public-form-layout {
+	max-width: 960px;
+}
+
+.public-page-title {
+	color: var(--public-ink);
+	font-size: clamp(1.9rem, 4vw, 2.75rem);
+	font-weight: 700;
+	letter-spacing: -0.025em;
+}
+
+.public-page-intro {
+	color: var(--public-muted);
+	margin-bottom: 2rem;
+}
+
+.public-page .card,
+.operator-page .card {
+	border: 1px solid #dce5f1;
+	border-radius: 1rem;
+	box-shadow: 0 10px 28px rgba(29, 53, 87, 0.06);
+	overflow: hidden;
+}
+
+.public-page .card-header,
+.operator-page .card-header {
+	background: #f3f6fb;
+	border-bottom: 1px solid #dce5f1;
+	color: var(--public-ink);
+	padding: 1rem 1.25rem;
+}
+
+.public-page .card-body,
+.operator-page .card-body {
+	padding: 1.25rem;
+}
+
+.public-page .form-control,
+.public-page .form-select,
+.operator-page .form-control,
+.operator-page .form-select {
+	border-color: #9daec4;
+}
+
+.public-page .form-control:focus,
+.public-page .form-select:focus,
+.operator-page .form-control:focus,
+.operator-page .form-select:focus {
+	border-color: var(--public-blue);
+}
+
+.operator-header {
+	background: #fff;
+	border-bottom: 1px solid #dce5f1;
+	box-shadow: 0 3px 16px rgba(29, 53, 87, 0.06);
+}
+
+.operator-header-bar {
+	display: flex;
+	align-items: center;
+	justify-content: space-between;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+	padding-block: 0.75rem;
+}
+
+.operator-brand {
+	display: flex;
+	align-items: center;
+	gap: 0.75rem;
+}
+
+.operator-brand img {
+	display: block;
+	width: 56px;
+	height: 56px;
+	object-fit: contain;
+}
+
+.operator-brand strong,
+.operator-brand small {
+	display: block;
+}
+
+.operator-brand strong {
+	color: var(--public-ink);
+	font-size: 1.1rem;
+}
+
+.operator-brand small,
+.operator-account {
+	color: var(--public-muted);
+	font-size: 0.875rem;
+}
+
+.operator-header .nav {
+	gap: 0.25rem;
+}
+
+.operator-header .nav-link {
+	border-radius: 0.5rem;
+	font-weight: 600;
+	padding: 0.6rem 0.7rem;
+}
+
+.operator-header .nav-link:hover,
+.operator-header .nav-link.active {
+	background: #eaf0fa;
+	color: #173d76;
+}
+
+.operator-account {
+	display: flex;
+	align-items: center;
+	flex-wrap: wrap;
+	gap: 0.75rem;
+}
+
+.operator-page-heading {
+	padding-block: 2rem 1.5rem;
+}
+
+.operator-page-heading h1 {
+	color: var(--public-ink);
+	font-size: clamp(1.8rem, 4vw, 2.4rem);
+	font-weight: 700;
+	letter-spacing: -0.025em;
+	margin: 0;
+}
+
+.operator-page-heading > p:last-child {
+	color: var(--public-muted);
+	margin: 0.5rem 0 0;
+}
+
+.operator-page .nav-tabs {
+	gap: 0.25rem;
+	border-bottom: 0;
+}
+
+.operator-page .nav-tabs .nav-link {
+	border: 1px solid transparent;
+	border-radius: 0.5rem;
+	color: var(--public-blue);
+	font-weight: 600;
+}
+
+.operator-page .nav-tabs .nav-link:hover {
+	background: #eaf0fa;
+}
+
+.operator-page .nav-tabs .nav-link.active {
+	background: var(--public-blue);
+	color: #fff;
+}
+
+.operator-page .btn-link {
+	--bs-btn-color: var(--public-blue);
+	--bs-btn-hover-color: #173d76;
+}
+
+.operator-stat .h4 {
+	color: var(--public-ink);
+	font-weight: 700;
+}
+
+.operator-page .text-warning {
+	color: #755400 !important;
+}
+
+@media (max-width: 767.98px) {
+	.welcome-visual {
+		max-width: 11rem;
+	}
+
+	.operator-header .nav {
+		width: 100%;
+	}
+
+	.operator-page .nav-tabs {
+		overflow-y: hidden;
+		padding: 0.4rem;
+	}
+}

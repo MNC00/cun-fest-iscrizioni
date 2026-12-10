@@ -1,16 +1,28 @@
-<div class="operator-header d-flex justify-content-between align-items-center mb-4 flex-wrap gap-2">
-    <h1 class="h3 mb-0">{{ title }}</h1>
-    <div class="d-flex align-items-center gap-3 flex-wrap">
-        <nav class="nav">
-            <a class="nav-link d-inline px-2 {% if request.url.path == '/dashboard' %}active fw-semibold{% endif %}" href="/dashboard">Dashboard</a>
-            <a class="nav-link d-inline px-2 {% if request.url.path == '/pagamenti' %}active fw-semibold{% endif %}" href="/pagamenti">Pagamenti</a>
-            <a class="nav-link d-inline px-2 {% if request.url.path == '/comunicazioni' %}active fw-semibold{% endif %}" href="/comunicazioni">Comunicazioni</a>
-            <a class="nav-link d-inline px-2 {% if request.url.path == '/report-pasti' %}active fw-semibold{% endif %}" href="/report-pasti">Report pasti</a>
+<header class="operator-header">
+    <div class="container operator-header-bar">
+        <div class="operator-brand">
+            <img src="{{ url_for('static', path='/img/logo-pgstimm.jpg') }}" alt="PgSTIMM" width="56" height="56">
+            <span><strong>CUN Fest</strong><small>PgSTIMM · Area operatori</small></span>
+        </div>
+        <nav class="nav" aria-label="Navigazione operatori">
+            <a class="nav-link {% if request.url.path == '/dashboard' %}active{% endif %}" href="/dashboard" {% if request.url.path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+            <a class="nav-link {% if request.url.path == '/pagamenti' %}active{% endif %}" href="/pagamenti" {% if request.url.path == '/pagamenti' %}aria-current="page"{% endif %}>Pagamenti</a>
+            <a class="nav-link {% if request.url.path == '/comunicazioni' %}active{% endif %}" href="/comunicazioni" {% if request.url.path == '/comunicazioni' %}aria-current="page"{% endif %}>Comunicazioni</a>
+            <a class="nav-link {% if request.url.path == '/report-pasti' %}active{% endif %}" href="/report-pasti" {% if request.url.path == '/report-pasti' %}aria-current="page"{% endif %}>Report pasti</a>
             {% if is_admin_operatore(request) %}
-            <a class="nav-link d-inline px-2 {% if request.url.path == '/configurazione' %}active fw-semibold{% endif %}" href="/configurazione">Configurazione</a>
+            <a class="nav-link {% if request.url.path == '/configurazione' %}active{% endif %}" href="/configurazione" {% if request.url.path == '/configurazione' %}aria-current="page"{% endif %}>Configurazione</a>
             {% endif %}
         </nav>
-        <span class="text-muted">Operatore: {{ username }}</span>
-        <a href="/logout" class="btn btn-outline-danger btn-sm">Logout</a>
+        <div class="operator-account">
+            <span>Operatore: {{ username }}</span>
+            <a href="/logout" class="btn btn-outline-danger btn-sm">Logout</a>
+        </div>
     </div>
+</header>
+<div class="container operator-page-heading">
+    <p class="public-eyebrow">Area operatori · PgSTIMM</p>
+    <h1>{{ title }}</h1>
+    {% if request.url.path == '/dashboard' %}
+    <p>Una panoramica delle iscrizioni e dei partecipanti.</p>
+    {% endif %}
 </div>

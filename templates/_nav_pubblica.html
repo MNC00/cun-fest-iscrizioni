@@ -1,10 +1,13 @@
-<nav class="public-nav navbar navbar-expand navbar-light bg-white border-bottom mb-4">
+<nav class="public-nav navbar navbar-expand navbar-light" aria-label="Navigazione principale">
     <div class="container">
-        <a class="navbar-brand fw-bold" href="/">CUN Fest</a>
+        <a class="navbar-brand public-brand" href="/">
+            <img class="public-brand-logo" src="{{ url_for('static', path='/img/logo-pgstimm.jpg') }}" alt="PgSTIMM" width="56" height="56">
+            <span class="public-brand-text"><strong>CUN Fest</strong><span>PgSTIMM</span></span>
+        </a>
         <div class="navbar-nav">
-            <a class="nav-link {% if request.url.path == '/' %}active fw-semibold{% endif %}" href="/">Home</a>
-            <a class="nav-link {% if request.url.path == '/iscriviti' %}active fw-semibold{% endif %}" href="/iscriviti">Iscriviti</a>
-            <a class="nav-link {% if request.url.path == '/login' %}active fw-semibold{% endif %}" href="/login">Area operatori</a>
+            <a class="nav-link {% if request.url.path == '/' %}active{% endif %}" href="/" {% if request.url.path == '/' %}aria-current="page"{% endif %}>Home</a>
+            <a class="nav-link {% if request.url.path == '/iscriviti' %}active{% endif %}" href="/iscriviti" {% if request.url.path == '/iscriviti' %}aria-current="page"{% endif %}>Iscriviti</a>
+            <a class="nav-link {% if request.url.path == '/login' %}active{% endif %}" href="/login" {% if request.url.path == '/login' %}aria-current="page"{% endif %}>Area operatori</a>
         </div>
     </div>
 </nav>
