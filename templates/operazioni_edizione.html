@@ -1,0 +1,59 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', path='/img/logo-cun-blu.png') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', path='/css/style.css') }}">
+</head>
+<body class="bg-light operator-page">
+{% include "_nav.html" %}
+<main class="container pb-4">
+    <h1 class="h4">Operazioni in sospeso</h1>
+    <p><a href="/edizioni">Torna alle edizioni</a></p>
+    <p>Le operazioni in corso o incerte impediscono l'attivazione. Non confermare la risoluzione se l'esito non è accertato o l'operazione potrebbe essere ancora in corso.</p>
+    {% for operazione in operazioni %}
+    <div class="card mb-3">
+        <div class="card-body">
+            <p>Operazione #{{ operazione.id }} — {{ operazione.tipo }} — {{ operazione.stato }}</p>
+            <p>Avviata: {{ operazione.creata_il }}. Riferimento tecnico: {{ operazione.riferimento_tecnico }}</p>
+            {% if operazione.oggetto_tipo and operazione.oggetto_id %}
+            <p>Riferimento interno: {{ operazione.oggetto_tipo }} #{{ operazione.oggetto_id }}</p>
+            {% endif %}
+            {% if operazione.tipo in ["conferma_iscrizione", "aggiornamento_prezzo", "annullamento", "comunicazione_email"] %}
+            <p>Per l'email il riferimento corrisponde al Message-ID &lt;{{ operazione.riferimento_tecnico }}@cunfest.invalid&gt;. La rintracciabilità dipende dal servizio e non è garantita.</p>
+            {% endif %}
+            {% if operazione.tipo == "caricamento_drive" %}
+            <p>Il riferimento è salvato nelle proprietà tecniche del file Drive; la sua rintracciabilità non è garantita.</p>
+            {% endif %}
+            {% if operazione.tipo == "eliminazione_storage" and operazione.oggetto_id in percorsi_storage %}
+            <p>Percorso Storage: {{ percorsi_storage[operazione.oggetto_id] }}</p>
+            {% endif %}
+            {% if operazione.tipo in ["conferma_iscrizione", "aggiornamento_prezzo", "annullamento", "comunicazione_email", "caricamento_storage", "caricamento_drive", "eliminazione_storage"] %}
+            <form method="post" action="/edizioni/operazioni/{{ operazione.id }}/risolvi">
+                <input type="hidden" name="token" value="{{ token_edizioni }}">
+                <label for="esito-{{ operazione.id }}">Esito accertato</label>
+                <select class="form-select" id="esito-{{ operazione.id }}" name="esito" required>
+                    <option value="">Seleziona</option>
+                    <option value="avvenuto">Operazione avvenuta</option>
+                    <option value="non_avvenuto">Operazione non avvenuta</option>
+                </select>
+                <div class="form-check my-2">
+                    <input class="form-check-input" type="checkbox" id="attesta-{{ operazione.id }}" name="attestazione" value="confermo" required>
+                    <label class="form-check-label" for="attesta-{{ operazione.id }}">Ho accertato l'esito e che l'operazione non è più in corso.</label>
+                </div>
+                <button class="btn btn-primary" type="submit">Registra la verifica</button>
+            </form>
+            {% else %}
+            <p>Questa operazione richiede una verifica specifica e non può essere risolta da questa pagina.</p>
+            {% endif %}
+        </div>
+    </div>
+    {% else %}
+    <p>Nessuna operazione in sospeso per l'edizione attiva.</p>
+    {% endfor %}
+</main>
+</body>
+</html>

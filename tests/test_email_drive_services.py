@@ -1,6 +1,8 @@
+import base64
 import json
 import os
 import unittest
+from email import message_from_bytes
 from unittest.mock import Mock, patch
 
 from app.drive_service import (
@@ -53,6 +55,21 @@ class EmailConfirmationTests(unittest.TestCase):
         invia_email.assert_called_once()
         self.assertEqual(invia_email.call_args.args[0], "famiglia@example.org")
 
+    def test_family_confirmation_includes_technical_reference(self):
+        risposta = Mock(status_code=200)
+        with (
+            patch.dict(os.environ, {"GMAIL_SENDER_EMAIL": "mittente@example.org"}),
+            patch("app.email_service._ottieni_access_token", return_value="token-fittizio"),
+            patch("app.email_service.httpx.post", return_value=risposta) as post,
+        ):
+            invia_conferma_nucleo(
+                "famiglia@example.org", [contesto("Anna", 120)],
+                riferimento_tecnico="riferimento-fittizio",
+            )
+        raw = post.call_args.kwargs["json"]["raw"]
+        messaggio = message_from_bytes(base64.urlsafe_b64decode(raw))
+        self.assertEqual(messaggio["Message-ID"], "<riferimento-fittizio@cunfest.invalid>")
+
 
 class DriveServiceTests(unittest.TestCase):
     def test_shared_folder_url_normalizes_to_id(self):
@@ -99,11 +116,13 @@ class DriveServiceTests(unittest.TestCase):
             patch("app.drive_service.httpx.post", return_value=risposta) as post,
         ):
             carica_ricevuta_drive(
-                "ricevuta.pdf", b"pdf-bytes", "application/pdf", folder_id="selected-folder"
+                "ricevuta.pdf", b"pdf-bytes", "application/pdf", folder_id="selected-folder",
+                riferimento_tecnico="riferimento-fittizio",
             )
 
         metadata = json.loads(post.call_args.kwargs["files"]["metadata"][1])
         self.assertEqual(metadata["parents"], ["selected-folder"])
+        self.assertEqual(metadata["appProperties"]["riferimentoTecnico"], "riferimento-fittizio")
 
     def test_folder_creation_reports_google_forbidden_reason(self):
         risposta = Mock(status_code=403)

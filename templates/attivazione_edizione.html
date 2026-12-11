@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', path='/img/logo-cun-blu.png') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', path='/css/style.css') }}">
+</head>
+<body class="bg-light operator-page">
+{% include "_nav.html" %}
+<main class="container pb-4">
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <h2 class="h5">Attivazione edizione {{ bozza.anno }}</h2>
+            {% if attiva %}
+            <p>L'edizione attiva {{ attiva.anno }} verrà chiusa. I suoi dati saranno conservati;
+               i link personali non saranno più utilizzabili dopo il completamento della funzionalità.</p>
+            {% else %}
+            <p>Non è attualmente presente un'edizione attiva.</p>
+            {% endif %}
+            <h3 class="h6">Periodi configurati</h3>
+            <ul>
+                {% for periodo in periodi %}
+                <li>{{ TIPI_EVENTO_LABELS.get(periodo.tipo_evento, periodo.tipo_evento) }}:
+                    {{ periodo.data_inizio or 'inizio non impostato' }} —
+                    {{ periodo.data_fine or 'fine non impostata' }}</li>
+                {% else %}
+                <li>Nessun periodo configurato.</li>
+                {% endfor %}
+            </ul>
+            <p>Tariffe configurate: {{ tariffe_count }}. Le tariffe sono facoltative per l'attivazione.</p>
+            {% if not periodo_valido %}
+            <div class="alert alert-warning">Configura almeno un evento con periodo valido prima di attivare.</div>
+            {% else %}
+            <form method="post" action="/edizioni/{{ bozza.id }}/attivazione">
+                <input type="hidden" name="token" value="{{ token_edizioni }}">
+                <div class="form-check mb-3">
+                    <input class="form-check-input" type="checkbox" id="conferma" name="conferma" value="confermo" required>
+                    <label class="form-check-label" for="conferma">Confermo l'attivazione di questa edizione.</label>
+                </div>
+                <button type="submit" class="btn btn-primary">Attiva edizione</button>
+            </form>
+            {% endif %}
+            <a class="btn btn-link mt-3" href="/edizioni?bozza={{ bozza.id }}">Torna alla bozza</a>
+        </div>
+    </div>
+</main>
+</body>
+</html>

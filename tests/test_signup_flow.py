@@ -6,7 +6,7 @@ from fastapi import HTTPException
 
 from app import main
 from app.calcolo import CalcoloPrezzoError
-from app.models import Famiglia, Partecipante
+from app.models import Edizione, Famiglia, OperazioneEdizione, Partecipante
 from app.schemas import IscrizioneFamigliaRequest
 
 
@@ -54,6 +54,19 @@ def payload_famiglia() -> IscrizioneFamigliaRequest:
 
 
 class SignupFlowTests(unittest.TestCase):
+    def setUp(self):
+        blocco = patch.object(
+            main, "_edizione_attiva_con_blocco", return_value=Edizione(id=1, anno=2026, stato="attiva")
+        )
+        blocco.start()
+        self.addCleanup(blocco.stop)
+        registro = patch.object(
+            main, "registra_operazione",
+            side_effect=lambda *args: OperazioneEdizione(riferimento_tecnico="riferimento-fittizio"),
+        )
+        registro.start()
+        self.addCleanup(registro.stop)
+
     def test_signup_calculates_prices_syncs_payments_and_sends_one_family_email(self):
         db = FakeSession()
         with (
@@ -127,7 +140,10 @@ class SignupFlowTests(unittest.TestCase):
         self.assertTrue(ok)
         self.assertIsNone(errore)
         self.assertEqual(altro.stato_iscrizione, "Annullata")
-        invia.assert_called_once_with(email="famiglia@example.org", nomi=["Luca Rossi"])
+        invia.assert_called_once_with(
+            email="famiglia@example.org", nomi=["Luca Rossi"],
+            riferimento_tecnico="riferimento-fittizio",
+        )
 
 
 class FakeOperatorSession(FakeSession):
@@ -150,6 +166,17 @@ class FakeOperatorSession(FakeSession):
 
 class DateIscrizioneTests(unittest.TestCase):
     def setUp(self):
+        blocco = patch.object(
+            main, "_edizione_attiva_con_blocco", return_value=Edizione(id=1, anno=2026, stato="attiva")
+        )
+        blocco.start()
+        self.addCleanup(blocco.stop)
+        registro = patch.object(
+            main, "registra_operazione",
+            side_effect=lambda *args: OperazioneEdizione(riferimento_tecnico="riferimento-fittizio"),
+        )
+        registro.start()
+        self.addCleanup(registro.stop)
         self.inizio = date(2026, 8, 1)
         self.fine = date(2026, 8, 3)
         self.periodi = {"cun_fest": (self.inizio, self.fine)}
@@ -192,6 +219,7 @@ class DateIscrizioneTests(unittest.TestCase):
             patch.object(main, "ottieni_periodo_evento", side_effect=self.periodo),
             patch.object(main, "calcola_prezzo_partecipante", return_value={}),
             patch.object(main, "sincronizza_pagamento"),
+            patch.object(main, "_registra_aggiornamento_prezzo"),
             patch.object(main, "_invia_email_aggiornamento_prezzo") as invia,
         ):
             risposta = main.modifica_iscrizione_submit(**parametri)

@@ -1,5 +1,6 @@
 from datetime import date, datetime, timedelta
 import logging
+import math
 import os
 import uuid
 from urllib.parse import urlencode, urlsplit
@@ -10,14 +11,17 @@ from fastapi.responses import JSONResponse, RedirectResponse, Response, Streamin
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from sqlalchemy import and_, func, or_
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session, joinedload
 
 from app.auth import (
     SESSION_COOKIE_NAME,
+    crea_token_edizioni,
     create_session_token,
     get_current_operatore_is_admin,
     get_current_operatore_username,
     hash_password,
+    verifica_token_edizioni,
     verify_password,
 )
 from app.calcolo import (
@@ -42,9 +46,11 @@ from app.email_service import (
 from app.models import (
     STATI_ISCRIZIONE,
     STATO_DA_CALCOLARE,
+    Edizione,
     Famiglia,
     ImpostazioneApp,
     LogEvento,
+    OperazioneEdizione,
     Operatore,
     Pagamento,
     Partecipante,
@@ -53,6 +59,7 @@ from app.models import (
     RicevutaPartecipante,
     Tariffa,
 )
+from app.operazioni_edizione import EdizioneNonAttivaError, registra_operazione
 from app.pagamenti import sincronizza_pagamento
 from app.schemas import IscrizioneFamigliaRequest
 from app.storage_service import StorageServiceError, carica_file, elimina_file, scarica_file
@@ -62,6 +69,12 @@ load_dotenv()
 logger = logging.getLogger(__name__)
 
 app = FastAPI(title="CUN Fest Iscrizioni")
+
+
+@app.exception_handler(EdizioneNonAttivaError)
+async def gestisci_edizione_non_attiva(request: Request, exc: EdizioneNonAttivaError):
+    return JSONResponse(status_code=409, content={"detail": str(exc)})
+
 
 templates = Jinja2Templates(directory="templates")
 app.mount("/static", StaticFiles(directory="static"), name="static")
@@ -113,11 +126,21 @@ def _deriva_fascia_da_zona(zona_provenienza: str | None, fascia_dichiarata: str)
     return MAPPA_ZONA_FASCIA.get(zona_provenienza, fascia_dichiarata)
 
 
+def _edizione_attiva_con_blocco(db: Session) -> Edizione:
+    edizione = (
+        db.query(Edizione).filter(Edizione.stato == "attiva")
+        .populate_existing().with_for_update(read=True, of=Edizione).one_or_none()
+    )
+    if not edizione:
+        raise HTTPException(status_code=409, detail="Nessuna edizione attiva: iscrizioni non disponibili.")
+    return edizione
+
+
 def _periodi_evento_dict(db: Session) -> dict:
     """Ritorna {tipo_evento: {"min": iso|None, "max": iso|None}} per tutti gli
     eventi configurati in periodi_evento, usato dal form pubblico per
     restringere via JS le date in base agli eventi selezionati dall'utente."""
-    righe = db.query(PeriodoEvento).all()
+    righe = db.query(PeriodoEvento).filter(PeriodoEvento.edizione.has(Edizione.stato == "attiva")).all()
     return {
         riga.tipo_evento: {
             "min": riga.data_inizio.isoformat() if riga.data_inizio else None,
@@ -276,13 +299,14 @@ def form_iscrizione(request: Request, db: Session = Depends(get_db)):
 
 @app.get("/test-db-models")
 def test_db_models(db: Session = Depends(get_db)):
-    tariffe_count = db.query(Tariffa).count()
+    tariffe_count = db.query(Tariffa).filter(Tariffa.edizione.has(Edizione.stato == "attiva")).count()
     return {"tariffe_count": tariffe_count, "status": "ok"}
 
 
 @app.post("/iscriviti")
 def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db)):
     try:
+        edizione = _edizione_attiva_con_blocco(db)
         date_convalidate = []
         for p in payload.partecipanti:
             componenti = [
@@ -306,7 +330,10 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
         if payload.famiglia_esistente_email:
             famiglia = (
                 db.query(Famiglia)
-                .filter(func.lower(Famiglia.email) == payload.famiglia_esistente_email.lower())
+                .filter(
+                    Famiglia.edizione_id == edizione.id,
+                    func.lower(Famiglia.email) == payload.famiglia_esistente_email.lower(),
+                )
                 .first()
             )
             if not famiglia:
@@ -317,6 +344,7 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
                 )
         else:
             famiglia = Famiglia(
+                edizione_id=edizione.id,
                 referente_nome=payload.referente.nome,
                 referente_cognome=payload.referente.cognome,
                 email=payload.referente.email,
@@ -356,7 +384,9 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
             partecipanti_ids.append(partecipante.id)
             partecipanti_creati.append(partecipante)
 
-
+        operazione = registra_operazione(db, edizione.id, "conferma_iscrizione")
+        operazione.oggetto_tipo = "famiglia"
+        operazione.oggetto_id = famiglia.id
         db.commit()
 
         for partecipante in partecipanti_creati:
@@ -378,24 +408,33 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
                     partecipante.id,
                 )
 
+        avviso_email = None
         try:
             invia_conferma_nucleo(
                 email=famiglia.email,
                 contesti=[_contesto_email_partecipante(p, db) for p in partecipanti_creati],
+                riferimento_tecnico=operazione.riferimento_tecnico,
             )
+            operazione.stato = "conclusa"
         except EmailServiceError as exc:
+            operazione.stato = "incerta"
+            avviso_email = "Iscrizione registrata, ma l'esito dell'email di conferma non è certo. Contatta gli organizzatori."
             logger.error(
                 "Invio email di conferma fallito per famiglia %s: %s", famiglia.id, exc
             )
         except Exception:
+            operazione.stato = "incerta"
+            avviso_email = "Iscrizione registrata, ma l'esito dell'email di conferma non è certo. Contatta gli organizzatori."
             logger.exception(
                 "Preparazione o invio della conferma fallito per famiglia %s", famiglia.id
             )
+        db.commit()
 
         return {
             "status": "ok",
             "famiglia_id": famiglia.id,
             "partecipanti_ids": partecipanti_ids,
+            "avviso_email": avviso_email,
         }
     except HTTPException:
         db.rollback()
@@ -466,6 +505,7 @@ def dashboard(
     famiglie = (
         db.query(Famiglia)
         .options(joinedload(Famiglia.partecipanti))
+        .filter(Famiglia.edizione.has(Edizione.stato == "attiva"))
         .order_by(Famiglia.id)
         .all()
     )
@@ -521,24 +561,32 @@ def dashboard(
     )
 
 
-def _invia_email_aggiornamento_prezzo(partecipante: Partecipante, dettagli_calcolo: dict, db: Session) -> None:
-    """Invia al referente l'email con il prezzo appena (ri)calcolato per il partecipante.
+def _registra_aggiornamento_prezzo(partecipante: Partecipante, db: Session) -> OperazioneEdizione:
+    operazione = registra_operazione(db, partecipante.famiglia.edizione_id, "aggiornamento_prezzo")
+    operazione.oggetto_tipo = "partecipante"
+    operazione.oggetto_id = partecipante.id
+    return operazione
 
-    Chiamata solo a seguito di un'azione esplicita dell'operatore (ricalcolo o
-    modifica iscrizione). Un eventuale errore di invio viene solo loggato,
-    senza far fallire l'operazione di calcolo già commit-ata.
-    """
+
+def _invia_email_aggiornamento_prezzo(
+    partecipante: Partecipante, db: Session, operazione: OperazioneEdizione
+) -> bool:
     try:
         invia_aggiornamento_prezzo(
             email=partecipante.famiglia.email,
             contesto=_contesto_email_partecipante(partecipante, db),
+            riferimento_tecnico=operazione.riferimento_tecnico,
         )
+        operazione.stato = "conclusa"
     except EmailServiceError as exc:
+        operazione.stato = "incerta"
         logger.error(
             "Invio email di aggiornamento prezzo fallito per partecipante %s: %s",
             partecipante.id,
             exc,
         )
+    db.commit()
+    return operazione.stato == "conclusa"
 
 
 @app.post("/ricalcola-prezzo/{partecipante_id}")
@@ -550,18 +598,23 @@ def ricalcola_prezzo(partecipante_id: int, request: Request, db: Session = Depen
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia))
-        .filter(Partecipante.id == partecipante_id)
+        .filter(
+            Partecipante.id == partecipante_id,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
         raise HTTPException(status_code=404, detail="Partecipante non trovato.")
 
     try:
-        dettagli_calcolo = calcola_prezzo_partecipante(partecipante, db)
+        calcola_prezzo_partecipante(partecipante, db)
         sincronizza_pagamento(partecipante, db)
+        operazione = _registra_aggiornamento_prezzo(partecipante, db)
         db.commit()
         msg = f"Prezzo ricalcolato per {partecipante.nome} {partecipante.cognome}."
-        _invia_email_aggiornamento_prezzo(partecipante, dettagli_calcolo, db)
+        if not _invia_email_aggiornamento_prezzo(partecipante, db, operazione):
+            msg += " Esito dell'email incerto: contattare un amministratore."
     except CalcoloPrezzoError as exc:
         db.rollback()
         msg = f"Errore nel calcolo: {exc}"
@@ -584,24 +637,32 @@ def ricalcola_prezzi_mancanti(request: Request, db: Session = Depends(get_db)):
     partecipanti = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia))
-        .filter(Partecipante.stato_iscrizione == STATO_DA_CALCOLARE)
+        .filter(
+            Partecipante.stato_iscrizione == STATO_DA_CALCOLARE,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .all()
     )
 
     calcolati = 0
     falliti = 0
+    email_incerte = 0
     for partecipante in partecipanti:
         try:
-            dettagli_calcolo = calcola_prezzo_partecipante(partecipante, db)
+            calcola_prezzo_partecipante(partecipante, db)
             sincronizza_pagamento(partecipante, db)
+            operazione = _registra_aggiornamento_prezzo(partecipante, db)
             db.commit()
             calcolati += 1
-            _invia_email_aggiornamento_prezzo(partecipante, dettagli_calcolo, db)
+            if not _invia_email_aggiornamento_prezzo(partecipante, db, operazione):
+                email_incerte += 1
         except CalcoloPrezzoError:
             db.rollback()
             falliti += 1
 
-    msg = f"Ricalcolati {calcolati} prezzi e inviate le relative email."
+    msg = f"Ricalcolati {calcolati} prezzi."
+    if email_incerte:
+        msg += f" Esito incerto per {email_incerte} email: contattare un amministratore."
     if falliti:
         msg += f" {falliti} partecipanti non calcolabili (tariffa mancante)."
 
@@ -619,7 +680,10 @@ def modifica_iscrizione_form(
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia))
-        .filter(Partecipante.id == partecipante_id)
+        .filter(
+            Partecipante.id == partecipante_id,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
@@ -667,7 +731,10 @@ def modifica_iscrizione_submit(
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia))
-        .filter(Partecipante.id == partecipante_id)
+        .filter(
+            Partecipante.id == partecipante_id,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
@@ -766,7 +833,7 @@ def modifica_iscrizione_submit(
     partecipante.note = note or None
 
     try:
-        dettagli_calcolo = calcola_prezzo_partecipante(partecipante, db)
+        calcola_prezzo_partecipante(partecipante, db)
         sincronizza_pagamento(partecipante, db)
     except CalcoloPrezzoError as exc:
         db.rollback()
@@ -795,9 +862,14 @@ def modifica_iscrizione_submit(
         dettagli={"prima": valori_precedenti, "dopo": valori_nuovi},
     )
     db.add(log)
+    operazione = _registra_aggiornamento_prezzo(partecipante, db)
     db.commit()
 
-    _invia_email_aggiornamento_prezzo(partecipante, dettagli_calcolo, db)
+    if not _invia_email_aggiornamento_prezzo(partecipante, db, operazione):
+        return RedirectResponse(
+            url="/dashboard?msg=Modifica salvata; esito dell'email incerto. Contattare un amministratore.",
+            status_code=303,
+        )
 
     return RedirectResponse(url="/dashboard?ok=1", status_code=303)
 
@@ -848,14 +920,24 @@ def _esegui_annullamento(
                     dettagli={"modalita": "nucleo", "famiglia_id": famiglia.id},
                 )
             )
+        if not nomi_annullati:
+            return True, None
+        operazione = registra_operazione(db, famiglia.edizione_id, "annullamento")
+        operazione.oggetto_tipo = "famiglia"
+        operazione.oggetto_id = famiglia.id
         db.commit()
-
-        if nomi_annullati:
-            try:
-                invia_annullamento_nucleo(email=famiglia.email, nomi=nomi_annullati)
-            except EmailServiceError as exc:
-                logger.error("Invio email annullamento nucleo fallito per famiglia %s: %s", famiglia.id, exc)
-        return True, None
+        try:
+            invia_annullamento_nucleo(
+                email=famiglia.email, nomi=nomi_annullati,
+                riferimento_tecnico=operazione.riferimento_tecnico,
+            )
+            operazione.stato = "conclusa"
+        except EmailServiceError as exc:
+            operazione.stato = "incerta"
+            logger.error("Invio email annullamento nucleo fallito per famiglia %s: %s", famiglia.id, exc)
+        db.commit()
+        avviso = None if operazione.stato == "conclusa" else "Esito dell'email incerto: contatta gli organizzatori."
+        return True, avviso
 
     if azione == "singola":
         altri_attivi = [
@@ -886,17 +968,26 @@ def _esegui_annullamento(
             famiglia.email = nuovo_referente_email
             famiglia.telefono = nuovo_referente_telefono or famiglia.telefono
 
+        operazione = registra_operazione(db, famiglia.edizione_id, "annullamento")
+        operazione.oggetto_tipo = "partecipante"
+        operazione.oggetto_id = partecipante.id
         db.commit()
-
         try:
-            invia_annullamento(email=famiglia.email, nome=partecipante.nome)
+            invia_annullamento(
+                email=famiglia.email, nome=partecipante.nome,
+                riferimento_tecnico=operazione.riferimento_tecnico,
+            )
+            operazione.stato = "conclusa"
         except EmailServiceError as exc:
+            operazione.stato = "incerta"
             logger.error(
                 "Invio email annullamento singola fallito per partecipante %s: %s",
                 partecipante.id,
                 exc,
             )
-        return True, None
+        db.commit()
+        avviso = None if operazione.stato == "conclusa" else "Esito dell'email incerto: contatta gli organizzatori."
+        return True, avviso
 
     return False, "Azione non riconosciuta."
 
@@ -912,7 +1003,10 @@ def annulla_iscrizione_operatore_form(partecipante_id: int, request: Request, db
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia).joinedload(Famiglia.partecipanti))
-        .filter(Partecipante.id == partecipante_id)
+        .filter(
+            Partecipante.id == partecipante_id,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
@@ -975,7 +1069,10 @@ def annulla_iscrizione_operatore_submit(
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia).joinedload(Famiglia.partecipanti))
-        .filter(Partecipante.id == partecipante_id)
+        .filter(
+            Partecipante.id == partecipante_id,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
@@ -1015,7 +1112,8 @@ def annulla_iscrizione_operatore_submit(
             status_code=400,
         )
 
-    return RedirectResponse(url="/dashboard?msg=Iscrizione+annullata+con+successo.", status_code=303)
+    messaggio = "Iscrizione annullata." + (f" {errore}" if errore else "")
+    return RedirectResponse(url=f"/dashboard?msg={messaggio}", status_code=303)
 
 
 @app.get("/annulla/{token}")
@@ -1025,11 +1123,14 @@ def annulla_self_service_form(token: str, request: Request, db: Session = Depend
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia).joinedload(Famiglia.partecipanti))
-        .filter(Partecipante.token_annullamento == token)
+        .filter(
+            Partecipante.token_annullamento == token,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
-        raise HTTPException(status_code=404, detail="Link di annullamento non valido.")
+        raise HTTPException(status_code=404, detail="Link di annullamento non valido o non più disponibile.")
 
     if partecipante.stato_iscrizione == "Annullata":
         return templates.TemplateResponse(
@@ -1076,11 +1177,14 @@ def annulla_self_service_submit(
     partecipante = (
         db.query(Partecipante)
         .options(joinedload(Partecipante.famiglia).joinedload(Famiglia.partecipanti))
-        .filter(Partecipante.token_annullamento == token)
+        .filter(
+            Partecipante.token_annullamento == token,
+            Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+        )
         .first()
     )
     if not partecipante:
-        raise HTTPException(status_code=404, detail="Link di annullamento non valido.")
+        raise HTTPException(status_code=404, detail="Link di annullamento non valido o non più disponibile.")
 
     famiglia = partecipante.famiglia
     ok, messaggio_errore = _esegui_annullamento(
@@ -1124,6 +1228,7 @@ def annulla_self_service_submit(
             "altri_partecipanti": [],
             "gia_annullata": True,
             "esito_ok": True,
+            "avviso_email": messaggio_errore,
         },
     )
 
@@ -1143,6 +1248,7 @@ def pagamenti_lista(
         db.query(Pagamento)
         .join(Partecipante)
         .join(Famiglia)
+        .filter(Famiglia.edizione.has(Edizione.stato == "attiva"))
         .options(
             joinedload(Pagamento.partecipante).joinedload(Partecipante.famiglia)
         )
@@ -1166,13 +1272,25 @@ def pagamenti_lista(
         righe = (
             db.query(RicevutaPartecipante.partecipante_id, RicevutaPagamento)
             .join(RicevutaPagamento, RicevutaPartecipante.ricevuta_id == RicevutaPagamento.id)
-            .filter(RicevutaPartecipante.partecipante_id.in_(partecipante_ids))
+            .join(Partecipante, RicevutaPartecipante.partecipante_id == Partecipante.id)
+            .filter(
+                RicevutaPartecipante.partecipante_id.in_(partecipante_ids),
+                RicevutaPagamento.famiglia_id == Partecipante.famiglia_id,
+                RicevutaPagamento.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+            )
             .order_by(RicevutaPagamento.created_at)
             .all()
         )
         for partecipante_id, ricevuta in righe:
             ricevute_per_partecipante.setdefault(partecipante_id, []).append(ricevuta)
 
+    ricevute_bloccate = {
+        r[0] for r in db.query(OperazioneEdizione.oggetto_id).filter(
+            OperazioneEdizione.oggetto_tipo == "ricevuta_pagamento",
+            OperazioneEdizione.stato.in_(("in_corso", "incerta")),
+            OperazioneEdizione.edizione.has(Edizione.stato == "attiva"),
+        ).all()
+    }
     return templates.TemplateResponse(
         request=request,
         name="pagamenti.html",
@@ -1183,6 +1301,7 @@ def pagamenti_lista(
             "stato_filtro": stato,
             "evento_corrente": evento,
             "ricevute_per_partecipante": ricevute_per_partecipante,
+            "ricevute_bloccate": ricevute_bloccate,
         },
     )
 
@@ -1200,7 +1319,11 @@ def segna_pagamento_pagato(
     if not username:
         return RedirectResponse(url="/login", status_code=303)
 
-    pagamento = db.query(Pagamento).filter(Pagamento.id == pagamento_id).first()
+    _edizione_attiva_con_blocco(db)
+    pagamento = db.query(Pagamento).filter(
+        Pagamento.id == pagamento_id,
+        Pagamento.partecipante.has(Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva"))),
+    ).first()
     if not pagamento:
         raise HTTPException(status_code=404, detail="Pagamento non trovato.")
 
@@ -1243,15 +1366,27 @@ CONTENT_TYPE_PER_ESTENSIONE = {
 DIMENSIONE_MASSIMA_RICEVUTA_BYTES = 8 * 1024 * 1024  # 8 MB
 
 
+def _ricevuta_edizione_attiva(db: Session, ricevuta_id: int, blocca: bool = False) -> RicevutaPagamento:
+    query = db.query(RicevutaPagamento).filter(
+        RicevutaPagamento.id == ricevuta_id,
+        RicevutaPagamento.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
+    )
+    if blocca:
+        query = query.with_for_update(of=RicevutaPagamento)
+    ricevuta = query.first()
+    if not ricevuta:
+        raise HTTPException(status_code=404, detail="Ricevuta non trovata.")
+    return ricevuta
+
+
 @app.get("/pagamenti/ricevute/{ricevuta_id}/scarica")
 def scarica_ricevuta(ricevuta_id: int, request: Request, db: Session = Depends(get_db)):
     username = get_current_operatore_username(request)
     if not username:
         return RedirectResponse(url="/login", status_code=303)
 
-    ricevuta = db.query(RicevutaPagamento).filter(RicevutaPagamento.id == ricevuta_id).first()
-    if not ricevuta:
-        raise HTTPException(status_code=404, detail="Ricevuta non trovata.")
+    _edizione_attiva_con_blocco(db)
+    ricevuta = _ricevuta_edizione_attiva(db, ricevuta_id)
 
     try:
         contenuto, content_type = scarica_file(ricevuta.storage_path)
@@ -1273,28 +1408,50 @@ def riprova_copia_ricevuta_drive(
     if not username:
         return RedirectResponse(url="/login", status_code=303)
 
-    ricevuta = db.query(RicevutaPagamento).filter(RicevutaPagamento.id == ricevuta_id).first()
-    if not ricevuta:
-        raise HTTPException(status_code=404, detail="Ricevuta non trovata.")
-
+    ricevuta = _ricevuta_edizione_attiva(db, ricevuta_id, blocca=True)
+    if ricevuta.drive_file_id:
+        raise HTTPException(status_code=409, detail="La copia Drive è già registrata.")
+    operazione = registra_operazione(db, ricevuta.famiglia.edizione_id, "caricamento_drive")
+    if db.query(OperazioneEdizione.id).filter(
+        OperazioneEdizione.oggetto_tipo == "ricevuta_pagamento",
+        OperazioneEdizione.oggetto_id == ricevuta.id,
+        OperazioneEdizione.stato.in_(("in_corso", "incerta")),
+    ).first():
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Una copia Drive è ancora da verificare.")
+    operazione.oggetto_tipo = "ricevuta_pagamento"
+    operazione.oggetto_id = ricevuta.id
+    db.commit()
     try:
         contenuto, content_type = scarica_file(ricevuta.storage_path)
+    except StorageServiceError as exc:
+        operazione.stato = "conclusa"
+        ricevuta.drive_copia_stato = "errore"
+        ricevuta.drive_errore = str(exc)
+        db.commit()
+        logger.error("Lettura per copia Drive fallita per ricevuta %s: %s", ricevuta.id, exc)
+        return RedirectResponse(url="/pagamenti?drive=errore", status_code=303)
+
+    try:
         ricevuta.drive_file_id = carica_ricevuta_drive(
             ricevuta.nome_file_originale,
             contenuto,
             ricevuta.content_type or content_type,
             folder_id=_cartella_drive_configurata(db),
+            riferimento_tecnico=operazione.riferimento_tecnico,
         )
         ricevuta.drive_copia_stato = "completata"
         ricevuta.drive_errore = None
+        operazione.stato = "conclusa"
         db.commit()
         return RedirectResponse(url="/pagamenti?ok=1&drive=ok", status_code=303)
-    except (StorageServiceError, DriveServiceError) as exc:
+    except DriveServiceError as exc:
         ricevuta.drive_copia_stato = "errore"
         ricevuta.drive_errore = str(exc)
+        operazione.stato = "incerta"
         db.commit()
         logger.error("Retry copia Drive fallito per ricevuta %s: %s", ricevuta.id, exc)
-        return RedirectResponse(url="/pagamenti?drive=errore", status_code=303)
+        return RedirectResponse(url="/pagamenti?drive=incerto", status_code=303)
 
 
 @app.post("/pagamenti/ricevute/{ricevuta_id}/verifica")
@@ -1306,9 +1463,8 @@ def verifica_ricevuta(ricevuta_id: int, request: Request, db: Session = Depends(
     if not username:
         return RedirectResponse(url="/login", status_code=303)
 
-    ricevuta = db.query(RicevutaPagamento).filter(RicevutaPagamento.id == ricevuta_id).first()
-    if not ricevuta:
-        raise HTTPException(status_code=404, detail="Ricevuta non trovata.")
+    _edizione_attiva_con_blocco(db)
+    ricevuta = _ricevuta_edizione_attiva(db, ricevuta_id)
 
     ricevuta.verificata = not ricevuta.verificata
     ricevuta.verificata_da = username if ricevuta.verificata else None
@@ -1335,14 +1491,25 @@ def elimina_ricevuta(ricevuta_id: int, request: Request, db: Session = Depends(g
     if not username:
         return RedirectResponse(url="/login", status_code=303)
 
-    ricevuta = db.query(RicevutaPagamento).filter(RicevutaPagamento.id == ricevuta_id).first()
-    if not ricevuta:
-        raise HTTPException(status_code=404, detail="Ricevuta non trovata.")
-
+    ricevuta = _ricevuta_edizione_attiva(db, ricevuta_id, blocca=True)
+    operazione = registra_operazione(db, ricevuta.famiglia.edizione_id, "eliminazione_storage")
+    if db.query(OperazioneEdizione.id).filter(
+        OperazioneEdizione.oggetto_tipo == "ricevuta_pagamento",
+        OperazioneEdizione.oggetto_id == ricevuta.id,
+        OperazioneEdizione.stato.in_(("in_corso", "incerta")),
+    ).first():
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Una operazione sulla ricevuta è ancora da verificare.")
+    operazione.oggetto_tipo = "ricevuta_pagamento"
+    operazione.oggetto_id = ricevuta.id
+    db.commit()
     try:
         elimina_file(ricevuta.storage_path)
     except StorageServiceError as exc:
+        operazione.stato = "incerta"
+        db.commit()
         logger.error("Eliminazione file su Supabase Storage fallita per ricevuta %s: %s", ricevuta.id, exc)
+        return RedirectResponse(url="/pagamenti?eliminazione=incerta", status_code=303)
 
     db.add(
         LogEvento(
@@ -1354,6 +1521,7 @@ def elimina_ricevuta(ricevuta_id: int, request: Request, db: Session = Depends(g
         )
     )
     db.delete(ricevuta)
+    operazione.stato = "conclusa"
     db.commit()
 
     return RedirectResponse(url="/pagamenti?ok=1", status_code=303)
@@ -1361,10 +1529,19 @@ def elimina_ricevuta(ricevuta_id: int, request: Request, db: Session = Depends(g
 
 @app.get("/ricevute/{token}")
 def ricevute_pagina(token: str, request: Request, db: Session = Depends(get_db)):
-    famiglia = db.query(Famiglia).filter(Famiglia.token_ricevute == token).first()
+    famiglia = db.query(Famiglia).filter(
+        Famiglia.token_ricevute == token, Famiglia.edizione.has(Edizione.stato == "attiva")
+    ).first()
     if not famiglia:
         raise HTTPException(status_code=404, detail="Link non valido.")
 
+    return _mostra_ricevute(token, request, famiglia, db)
+
+
+def _mostra_ricevute(
+    token: str, request: Request, famiglia: Famiglia, db: Session,
+    risultati: list[dict[str, str]] | None = None,
+):
     partecipanti = (
         db.query(Partecipante)
         .filter(Partecipante.famiglia_id == famiglia.id, Partecipante.stato_iscrizione != "Annullata")
@@ -1388,6 +1565,7 @@ def ricevute_pagina(token: str, request: Request, db: Session = Depends(get_db))
             "partecipanti": partecipanti,
             "ricevute": ricevute,
             "token": token,
+            "risultati": risultati,
         },
     )
 
@@ -1401,7 +1579,9 @@ async def ricevute_upload(
     file: list[UploadFile] = File(...),
     db: Session = Depends(get_db),
 ):
-    famiglia = db.query(Famiglia).filter(Famiglia.token_ricevute == token).first()
+    famiglia = db.query(Famiglia).filter(
+        Famiglia.token_ricevute == token, Famiglia.edizione.has(Edizione.stato == "attiva")
+    ).first()
     if not famiglia:
         raise HTTPException(status_code=404, detail="Link non valido.")
 
@@ -1422,35 +1602,47 @@ async def ricevute_upload(
             url=f"/ricevute/{token}?errore=Seleziona almeno un file da caricare.", status_code=303
         )
 
-    ha_errori_drive = False
+    tentativi = []
     for upload in file_validi:
         estensione = _estensione_consentita(upload.filename)
+        storage_path = f"famiglia_{famiglia.id}/{uuid.uuid4().hex}{estensione or ''}"
+        operazione_storage = registra_operazione(db, famiglia.edizione_id, "caricamento_storage", storage_path)
+        operazione_storage.oggetto_tipo = "famiglia"
+        operazione_storage.oggetto_id = famiglia.id
+        operazione_drive = registra_operazione(db, famiglia.edizione_id, "caricamento_drive")
+        operazione_drive.oggetto_tipo = "famiglia"
+        operazione_drive.oggetto_id = famiglia.id
+        tentativi.append((upload, estensione, storage_path, operazione_storage, operazione_drive))
+    db.commit()
+
+    risultati = []
+    for upload, estensione, storage_path, operazione_storage, operazione_drive in tentativi:
         if not estensione:
-            return RedirectResponse(
-                url=f"/ricevute/{token}?errore=Formato di '{upload.filename}' non supportato "
-                "(sono ammessi solo PDF, JPG e PNG).",
-                status_code=303,
-            )
+            operazione_storage.stato = "conclusa"
+            operazione_drive.stato = "conclusa"
+            db.commit()
+            risultati.append({"nome": upload.filename, "esito": "Non caricato: formato non supportato."})
+            continue
 
         contenuto = await upload.read()
         if len(contenuto) > DIMENSIONE_MASSIMA_RICEVUTA_BYTES:
-            return RedirectResponse(
-                url=f"/ricevute/{token}?errore='{upload.filename}' supera la dimensione massima consentita (8 MB).",
-                status_code=303,
-            )
+            operazione_storage.stato = "conclusa"
+            operazione_drive.stato = "conclusa"
+            db.commit()
+            risultati.append({"nome": upload.filename, "esito": "Non caricato: supera 8 MB."})
+            continue
 
-        storage_path = f"famiglia_{famiglia.id}/{uuid.uuid4().hex}{estensione}"
         content_type = CONTENT_TYPE_PER_ESTENSIONE.get(estensione, "application/octet-stream")
 
         try:
             carica_file(storage_path, contenuto, content_type)
         except StorageServiceError as exc:
+            operazione_storage.stato = "incerta"
+            operazione_drive.stato = "conclusa"
+            db.commit()
             logger.error("Upload ricevuta fallito per famiglia %s: %s", famiglia.id, exc)
-            return RedirectResponse(
-                url=f"/ricevute/{token}?errore=Caricamento fallito, riprova tra qualche minuto "
-                "o scrivici rispondendo all'email di conferma iscrizione.",
-                status_code=303,
-            )
+            risultati.append({"nome": upload.filename, "esito": "Esito incerto: non ricaricare, contatta gli organizzatori."})
+            continue
 
         ricevuta = RicevutaPagamento(
             famiglia_id=famiglia.id,
@@ -1461,29 +1653,36 @@ async def ricevute_upload(
             note=note or None,
             drive_copia_stato="in_attesa",
         )
+        db.add(ricevuta)
+        db.flush()
+        for partecipante_id in selezionati:
+            db.add(RicevutaPartecipante(ricevuta_id=ricevuta.id, partecipante_id=partecipante_id))
+        operazione_storage.stato = "conclusa"
+        operazione_drive.oggetto_tipo = "ricevuta_pagamento"
+        operazione_drive.oggetto_id = ricevuta.id
+        db.commit()
+
         try:
             ricevuta.drive_file_id = carica_ricevuta_drive(
                 upload.filename,
                 contenuto,
                 content_type,
                 folder_id=_cartella_drive_configurata(db),
+                riferimento_tecnico=operazione_drive.riferimento_tecnico,
             )
             ricevuta.drive_copia_stato = "completata"
+            operazione_drive.stato = "conclusa"
+            esito = "Caricata e registrata; copia Drive completata."
         except DriveServiceError as exc:
             ricevuta.drive_copia_stato = "errore"
             ricevuta.drive_errore = str(exc)
-            ha_errori_drive = True
+            operazione_drive.stato = "incerta"
+            esito = "Caricata e registrata; copia Drive incerta. Non ricaricare, contatta gli organizzatori."
             logger.error("Copia Drive fallita per famiglia %s: %s", famiglia.id, exc)
-        db.add(ricevuta)
-        db.flush()
+        db.commit()
+        risultati.append({"nome": upload.filename, "esito": esito})
 
-        for partecipante_id in selezionati:
-            db.add(RicevutaPartecipante(ricevuta_id=ricevuta.id, partecipante_id=partecipante_id))
-
-    db.commit()
-
-    query_drive = "&drive=errore" if ha_errori_drive else ""
-    return RedirectResponse(url=f"/ricevute/{token}?ok=1{query_drive}", status_code=303)
+    return _mostra_ricevute(token, request, famiglia, db, risultati)
 
 
 
@@ -1499,7 +1698,9 @@ def _query_destinatari(
     Con più eventi selezionati, per default basta partecipare ad almeno uno
     di essi; con tutti_gli_eventi=True serve partecipare a tutti.
     """
-    query = db.query(Partecipante).join(Famiglia)
+    query = db.query(Partecipante).join(Famiglia).filter(
+        Famiglia.edizione.has(Edizione.stato == "attiva")
+    )
     if provenienza:
         query = query.filter(Partecipante.zona_provenienza == provenienza)
     if stato_iscrizione:
@@ -1569,6 +1770,7 @@ def comunicazioni_submit(
         "combinazione_eventi": combinazione_eventi,
     }
 
+    edizione = _edizione_attiva_con_blocco(db) if azione == "invia" else None
     destinatari = _query_destinatari(
         db,
         provenienza,
@@ -1580,14 +1782,23 @@ def comunicazioni_submit(
 
     if azione == "invia":
         inviate = 0
-        fallite = 0
+        incerte = 0
+        operazioni = []
         for partecipante in destinatari:
+            operazione = registra_operazione(db, edizione.id, "comunicazione_email")
+            operazione.oggetto_tipo = "partecipante"
+            operazione.oggetto_id = partecipante.id
+            operazioni.append((partecipante, operazione))
+        if operazioni:
+            db.commit()
+        for partecipante, operazione in operazioni:
             try:
                 invia_comunicazione_massa(
                     email=partecipante.famiglia.email,
                     nome=partecipante.nome,
                     oggetto=oggetto,
                     testo_libero=testo_libero,
+                    riferimento_tecnico=operazione.riferimento_tecnico,
                 )
                 log = LogEvento(
                     oggetto_tipo="partecipante",
@@ -1597,11 +1808,16 @@ def comunicazioni_submit(
                     dettagli={"partecipante_id": partecipante.id, "oggetto": oggetto},
                 )
                 db.add(log)
+                operazione.stato = "conclusa"
                 inviate += 1
-            except EmailServiceError:
-                fallite += 1
-        db.commit()
-        risultato = f"Inviato a {inviate} destinatari" + (f" ({fallite} falliti)" if fallite else ".")
+            except EmailServiceError as exc:
+                operazione.stato = "incerta"
+                incerte += 1
+                logger.error("Invio comunicazione fallito per partecipante %s: %s", partecipante.id, exc)
+            db.commit()
+        risultato = f"Inviato a {inviate} destinatari."
+        if incerte:
+            risultato += f" Esito incerto per {incerte} email: contattare un amministratore."
 
     return templates.TemplateResponse(
         request=request,
@@ -1674,6 +1890,407 @@ FASCE_TARIFFA = ["Nord", "Altro"]
 CHIAVE_CARTELLA_DRIVE = "google_drive_folder_id"
 
 
+def _richiedi_admin_attuale(request: Request, db: Session) -> tuple[str | None, RedirectResponse | None]:
+    username = get_current_operatore_username(request)
+    if not username:
+        return None, RedirectResponse(url="/login", status_code=303)
+    operatore = db.query(Operatore).filter(Operatore.username == username).one_or_none()
+    if not operatore or not operatore.attivo or not operatore.is_admin:
+        raise HTTPException(status_code=403, detail="Sezione riservata agli amministratori attivi.")
+    return username, None
+
+
+def _bozza_modificabile(db: Session, edizione_id: int) -> Edizione:
+    edizione = db.query(Edizione).filter(Edizione.id == edizione_id).with_for_update().one_or_none()
+    if not edizione or edizione.stato != "bozza":
+        raise HTTPException(status_code=404, detail="Bozza non trovata o non modificabile.")
+    return edizione
+
+
+def _verifica_token_bozza(token: str, username: str) -> None:
+    if not verifica_token_edizioni(token, username):
+        raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
+
+
+@app.get("/edizioni")
+def edizioni_pagina(request: Request, bozza: int | None = None, db: Session = Depends(get_db)):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    edizioni = db.query(Edizione).order_by(Edizione.anno.desc(), Edizione.id.desc()).all()
+    selezionata = None
+    periodi = {}
+    tariffe = []
+    if bozza is not None:
+        selezionata = db.query(Edizione).filter(Edizione.id == bozza, Edizione.stato == "bozza").one_or_none()
+        if not selezionata:
+            raise HTTPException(status_code=404, detail="Bozza non trovata.")
+        periodi = {
+            p.tipo_evento: p for p in db.query(PeriodoEvento).filter(PeriodoEvento.edizione_id == bozza).all()
+        }
+        tariffe = db.query(Tariffa).filter(Tariffa.edizione_id == bozza).order_by(Tariffa.id).all()
+    return templates.TemplateResponse(
+        request=request,
+        name="edizioni.html",
+        context={
+            "title": "Gestione edizioni",
+            "username": username,
+            "edizioni": edizioni,
+            "bozza": selezionata,
+            "periodi": periodi,
+            "tariffe": tariffe,
+            "token_edizioni": crea_token_edizioni(username),
+            "fasce_tariffa": FASCE_TARIFFA,
+        },
+    )
+
+
+@app.post("/edizioni/bozza")
+def edizioni_crea_bozza(
+    request: Request, anno: int = Form(...), token: str = Form(...), db: Session = Depends(get_db)
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    if not 1 <= anno <= 9999:
+        raise HTTPException(status_code=422, detail="Anno non valido.")
+    edizione = Edizione(anno=anno, stato="bozza")
+    db.add(edizione)
+    db.flush()
+    edizione_id = edizione.id
+    db.commit()
+    return RedirectResponse(url=f"/edizioni?bozza={edizione_id}", status_code=303)
+
+
+@app.get("/edizioni/operazioni")
+def edizioni_operazioni(request: Request, db: Session = Depends(get_db)):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    operazioni = (
+        db.query(OperazioneEdizione)
+        .join(Edizione)
+        .filter(Edizione.stato == "attiva", OperazioneEdizione.stato.in_(("in_corso", "incerta")))
+        .order_by(OperazioneEdizione.creata_il, OperazioneEdizione.id)
+        .all()
+    )
+    ricevute_da_verificare = [
+        o.oggetto_id for o in operazioni
+        if o.tipo == "eliminazione_storage" and o.oggetto_tipo == "ricevuta_pagamento"
+    ]
+    percorsi_storage = {}
+    if ricevute_da_verificare:
+        percorsi_storage = dict(
+            db.query(RicevutaPagamento.id, RicevutaPagamento.storage_path)
+            .filter(RicevutaPagamento.id.in_(ricevute_da_verificare))
+            .all()
+        )
+    return templates.TemplateResponse(
+        request=request,
+        name="operazioni_edizione.html",
+        context={
+            "title": "Operazioni in sospeso",
+            "username": username,
+            "operazioni": operazioni,
+            "percorsi_storage": percorsi_storage,
+            "token_edizioni": crea_token_edizioni(username),
+        },
+    )
+
+
+@app.post("/edizioni/operazioni/{operazione_id}/risolvi")
+def edizioni_risolvi_operazione(
+    operazione_id: int,
+    request: Request,
+    token: str = Form(...),
+    esito: str = Form(...),
+    attestazione: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    if attestazione != "confermo" or esito not in ("avvenuto", "non_avvenuto"):
+        raise HTTPException(status_code=422, detail="Attesta la verifica e seleziona un esito accertato.")
+    operazione = (
+        db.query(OperazioneEdizione)
+        .filter(
+            OperazioneEdizione.id == operazione_id,
+            OperazioneEdizione.edizione.has(Edizione.stato == "attiva"),
+        )
+        .with_for_update()
+        .one_or_none()
+    )
+    if not operazione or operazione.stato not in ("in_corso", "incerta"):
+        raise HTTPException(status_code=404, detail="Operazione non trovata o già risolta.")
+    ricevuta = None
+    if operazione.tipo == "caricamento_storage":
+        famiglia = db.get(Famiglia, operazione.oggetto_id) if operazione.oggetto_tipo == "famiglia" else None
+        if not famiglia or famiglia.edizione_id != operazione.edizione_id:
+            raise HTTPException(status_code=409, detail="Nucleo Storage assente o di un'altra edizione.")
+        ricevuta = db.query(RicevutaPagamento).filter_by(storage_path=operazione.riferimento_tecnico).one_or_none()
+        if ricevuta and (
+            ricevuta.famiglia_id != operazione.oggetto_id
+            or ricevuta.famiglia.edizione_id != operazione.edizione_id
+        ):
+            raise HTTPException(status_code=409, detail="Ricevuta associata a un nucleo o edizione diversi.")
+        if (esito == "avvenuto") != bool(ricevuta):
+            raise HTTPException(status_code=409, detail="Riferimento Storage e ricevuta non sono coerenti.")
+    elif operazione.tipo == "caricamento_drive":
+        ricevuta = (
+            db.get(RicevutaPagamento, operazione.oggetto_id)
+            if operazione.oggetto_tipo == "ricevuta_pagamento" else None
+        )
+        if operazione.oggetto_tipo not in ("famiglia", "ricevuta_pagamento"):
+            raise HTTPException(status_code=409, detail="Riferimento interno Drive non valido.")
+        if operazione.oggetto_tipo == "famiglia":
+            famiglia = db.get(Famiglia, operazione.oggetto_id)
+            if not famiglia or famiglia.edizione_id != operazione.edizione_id:
+                raise HTTPException(status_code=409, detail="Nucleo Drive assente o di un'altra edizione.")
+        if operazione.oggetto_tipo == "ricevuta_pagamento" and (
+            not ricevuta or ricevuta.famiglia.edizione_id != operazione.edizione_id
+        ):
+            raise HTTPException(status_code=409, detail="Ricevuta Drive assente o di un'altra edizione.")
+        if ricevuta and bool(ricevuta.drive_file_id) != (ricevuta.drive_copia_stato == "completata"):
+            raise HTTPException(status_code=409, detail="Stato e riferimento Drive non sono coerenti.")
+        if (esito == "avvenuto") != bool(ricevuta and ricevuta.drive_file_id):
+            raise HTTPException(status_code=409, detail="Riferimento Drive e ricevuta non sono coerenti.")
+    elif operazione.tipo == "eliminazione_storage":
+        if operazione.oggetto_tipo != "ricevuta_pagamento":
+            raise HTTPException(status_code=409, detail="Riferimento della ricevuta non valido.")
+        ricevuta = db.get(RicevutaPagamento, operazione.oggetto_id)
+        if ricevuta and ricevuta.famiglia.edizione_id != operazione.edizione_id:
+            raise HTTPException(status_code=409, detail="Ricevuta di un'altra edizione.")
+        if (esito == "non_avvenuto") != bool(ricevuta):
+            raise HTTPException(status_code=409, detail="Eliminazione e dati della ricevuta non sono coerenti.")
+    elif operazione.tipo not in (
+        "conferma_iscrizione", "aggiornamento_prezzo", "annullamento",
+        "comunicazione_email",
+    ):
+        raise HTTPException(status_code=409, detail="L'operazione richiede una verifica specifica e non può essere risolta qui.")
+    if operazione.tipo in ("caricamento_storage", "caricamento_drive") and esito == "avvenuto" and ricevuta:
+        nuclei = (
+            db.query(Partecipante.famiglia_id)
+            .join(RicevutaPartecipante, RicevutaPartecipante.partecipante_id == Partecipante.id)
+            .filter(RicevutaPartecipante.ricevuta_id == ricevuta.id)
+            .all()
+        )
+        if not nuclei or any(nucleo_id != ricevuta.famiglia_id for (nucleo_id,) in nuclei):
+            raise HTTPException(status_code=409, detail="Partecipanti e ricevuta non sono coerenti.")
+    operazione.stato = "conclusa"
+    operazione.esito_accertato = esito
+    operazione.risolta_da = username
+    operazione.risolta_il = datetime.now()
+    db.add(LogEvento(
+        oggetto_tipo="operazione_edizione",
+        oggetto_id=operazione.id,
+        azione="esito_operazione_accertato",
+        operatore=username,
+        dettagli={"esito": esito},
+    ))
+    db.commit()
+    return RedirectResponse(url="/edizioni/operazioni", status_code=303)
+
+
+@app.get("/edizioni/{edizione_id}/storico")
+def edizioni_storico(edizione_id: int, request: Request, db: Session = Depends(get_db)):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
+    iscrizioni = (
+        db.query(
+            Famiglia.referente_nome,
+            Famiglia.referente_cognome,
+            Famiglia.email,
+            Partecipante.nome,
+            Partecipante.cognome,
+            Partecipante.stato_iscrizione,
+            Partecipante.prezzo_netto,
+            Pagamento.importo_dovuto,
+            Pagamento.importo_pagato,
+            Pagamento.stato.label("stato_pagamento"),
+        )
+        .join(Partecipante, Partecipante.famiglia_id == Famiglia.id)
+        .outerjoin(Pagamento, Pagamento.partecipante_id == Partecipante.id)
+        .filter(Famiglia.edizione_id == edizione_id)
+        .order_by(Famiglia.referente_cognome, Famiglia.referente_nome, Partecipante.cognome, Partecipante.nome)
+        .all()
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="storico_edizione.html",
+        context={"title": "Storico edizione", "username": username, "edizione": edizione, "iscrizioni": iscrizioni},
+    )
+
+
+@app.post("/edizioni/{edizione_id}/periodi/{tipo_evento}")
+def edizioni_salva_periodo(
+    edizione_id: int,
+    tipo_evento: str,
+    request: Request,
+    token: str = Form(...),
+    data_inizio: date | None = Form(None),
+    data_fine: date | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    _bozza_modificabile(db, edizione_id)
+    if tipo_evento not in TIPI_EVENTO_LABELS:
+        raise HTTPException(status_code=422, detail="Evento non valido.")
+    if data_inizio and data_fine and data_fine < data_inizio:
+        raise HTTPException(status_code=422, detail="La data finale precede quella iniziale.")
+    periodo = db.query(PeriodoEvento).filter_by(edizione_id=edizione_id, tipo_evento=tipo_evento).one_or_none()
+    if periodo is None:
+        periodo = PeriodoEvento(edizione_id=edizione_id, tipo_evento=tipo_evento)
+        db.add(periodo)
+    periodo.data_inizio = data_inizio
+    periodo.data_fine = data_fine
+    db.commit()
+    return RedirectResponse(url=f"/edizioni?bozza={edizione_id}", status_code=303)
+
+
+@app.post("/edizioni/{edizione_id}/tariffe")
+def edizioni_salva_tariffa(
+    edizione_id: int,
+    request: Request,
+    token: str = Form(...),
+    tipo_evento: str = Form(...),
+    fascia: str = Form(""),
+    tariffa_id: int | None = Form(None),
+    prezzo_notte: str = Form(""),
+    prezzo_colazione: str = Form(""),
+    prezzo_pranzo: str = Form(""),
+    prezzo_cena: str = Form(""),
+    tetto_spesa_fascia: str = Form(""),
+    sconto_giovani_percentuale: str = Form(""),
+    attivo: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    _bozza_modificabile(db, edizione_id)
+    if tipo_evento not in TIPI_EVENTO_LABELS or fascia not in ("", *FASCE_TARIFFA):
+        raise HTTPException(status_code=422, detail="Evento o fascia non validi.")
+    if tariffa_id is None:
+        tariffa = Tariffa(edizione_id=edizione_id)
+        db.add(tariffa)
+    else:
+        tariffa = db.query(Tariffa).filter_by(id=tariffa_id, edizione_id=edizione_id).one_or_none()
+        if tariffa is None:
+            raise HTTPException(status_code=404, detail="Tariffa della bozza non trovata.")
+    try:
+        valori = {
+            "prezzo_notte": _parse_float_opt(prezzo_notte),
+            "prezzo_colazione": _parse_float_opt(prezzo_colazione),
+            "prezzo_pranzo": _parse_float_opt(prezzo_pranzo),
+            "prezzo_cena": _parse_float_opt(prezzo_cena),
+            "tetto_spesa_fascia": _parse_float_opt(tetto_spesa_fascia),
+            "sconto_giovani_percentuale": _parse_float_opt(sconto_giovani_percentuale),
+        }
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Importo tariffa non valido.") from exc
+    if any(valore is not None and not math.isfinite(valore) for valore in valori.values()):
+        raise HTTPException(status_code=422, detail="Importo tariffa non valido.")
+    for nome, valore in valori.items():
+        setattr(tariffa, nome, valore)
+    tariffa.tipo_evento = tipo_evento
+    tariffa.fascia = fascia or None
+    tariffa.attivo = attivo is not None
+    db.commit()
+    return RedirectResponse(url=f"/edizioni?bozza={edizione_id}", status_code=303)
+
+
+def _periodo_edizione_valido(periodo: PeriodoEvento) -> bool:
+    if periodo.tipo_evento not in TIPI_EVENTO_LABELS or not periodo.data_inizio:
+        return False
+    if periodo.data_fine is None:
+        return periodo.tipo_evento == "pranzo_cun"
+    return periodo.data_fine >= periodo.data_inizio
+
+
+@app.get("/edizioni/{edizione_id}/attivazione")
+def edizioni_conferma_attivazione(
+    edizione_id: int, request: Request, db: Session = Depends(get_db)
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    bozza = db.query(Edizione).filter_by(id=edizione_id, stato="bozza").one_or_none()
+    if not bozza:
+        raise HTTPException(status_code=404, detail="Bozza non trovata.")
+    attiva = db.query(Edizione).filter_by(stato="attiva").one_or_none()
+    periodi = db.query(PeriodoEvento).filter_by(edizione_id=edizione_id).all()
+    tariffe_count = db.query(Tariffa).filter_by(edizione_id=edizione_id).count()
+    return templates.TemplateResponse(
+        request=request,
+        name="attivazione_edizione.html",
+        context={
+            "title": "Conferma attivazione",
+            "username": username,
+            "bozza": bozza,
+            "attiva": attiva,
+            "periodi": periodi,
+            "tariffe_count": tariffe_count,
+            "periodo_valido": any(_periodo_edizione_valido(p) for p in periodi),
+            "token_edizioni": crea_token_edizioni(username),
+        },
+    )
+
+
+@app.post("/edizioni/{edizione_id}/attivazione")
+def edizioni_attiva(
+    edizione_id: int,
+    request: Request,
+    token: str = Form(...),
+    conferma: str | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    if conferma != "confermo":
+        raise HTTPException(status_code=422, detail="Conferma esplicitamente l'attivazione.")
+
+    bozza = _bozza_modificabile(db, edizione_id)
+    attiva = db.query(Edizione).filter_by(stato="attiva").with_for_update().one_or_none()
+    if attiva and db.query(OperazioneEdizione.id).filter(
+        OperazioneEdizione.edizione_id == attiva.id,
+        OperazioneEdizione.stato.in_(("in_corso", "incerta")),
+    ).first():
+        raise HTTPException(
+            status_code=409,
+            detail="Attivazione non disponibile: sono presenti operazioni in corso o dall'esito incerto.",
+        )
+    periodi = db.query(PeriodoEvento).filter_by(edizione_id=edizione_id).all()
+    if not any(_periodo_edizione_valido(p) for p in periodi):
+        raise HTTPException(status_code=422, detail="Configura almeno un evento con periodo valido.")
+
+    try:
+        if attiva:
+            attiva.stato = "chiusa"
+            db.flush()
+        bozza.stato = "attiva"
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        if getattr(getattr(exc.orig, "diag", None), "constraint_name", None) == "uq_edizioni_attiva":
+            raise HTTPException(status_code=409, detail="Un'altra attivazione è già stata completata.") from exc
+        raise
+
+    return RedirectResponse(url="/edizioni", status_code=303)
+
+
 def _cartella_drive_configurata(db: Session) -> str | None:
     impostazione = db.get(ImpostazioneApp, CHIAVE_CARTELLA_DRIVE)
     if impostazione and impostazione.valore.strip():
@@ -1689,8 +2306,14 @@ def configurazione_pagina(
     if redirect:
         return redirect
 
-    periodi = {r.tipo_evento: r for r in db.query(PeriodoEvento).all()}
-    tariffe = db.query(Tariffa).order_by(Tariffa.tipo_evento, Tariffa.fascia).all()
+    periodi = {
+        r.tipo_evento: r for r in db.query(PeriodoEvento)
+        .filter(PeriodoEvento.edizione.has(Edizione.stato == "attiva")).all()
+    }
+    tariffe = (
+        db.query(Tariffa).filter(Tariffa.edizione.has(Edizione.stato == "attiva"))
+        .order_by(Tariffa.tipo_evento, Tariffa.fascia).all()
+    )
     operatori = db.query(Operatore).order_by(Operatore.username).all()
     cartella_drive = _cartella_drive_configurata(db)
 
@@ -1758,9 +2381,20 @@ def configurazione_aggiorna_periodo(
     if redirect:
         return redirect
 
-    periodo = db.query(PeriodoEvento).filter(PeriodoEvento.tipo_evento == tipo_evento).first()
+    _edizione_attiva_con_blocco(db)
+    periodo = db.query(PeriodoEvento).filter(
+        PeriodoEvento.tipo_evento == tipo_evento,
+        PeriodoEvento.edizione.has(Edizione.stato == "attiva"),
+    ).first()
     if not periodo:
-        raise HTTPException(status_code=404, detail="Periodo evento non trovato.")
+        if tipo_evento not in TIPI_EVENTO_LABELS:
+            raise HTTPException(status_code=404, detail="Periodo evento non trovato.")
+        edizione_attiva = db.query(Edizione).filter(Edizione.stato == "attiva").one_or_none()
+        if not edizione_attiva:
+            raise HTTPException(status_code=409, detail="Nessuna edizione attiva.")
+        periodo = PeriodoEvento(edizione_id=edizione_attiva.id, tipo_evento=tipo_evento)
+        db.add(periodo)
+        db.flush()
 
     valori_precedenti = {
         "data_inizio": periodo.data_inizio.isoformat() if periodo.data_inizio else None,
@@ -1808,7 +2442,10 @@ def configurazione_crea_tariffa(
     if redirect:
         return redirect
 
+    edizione_attiva = _edizione_attiva_con_blocco(db)
+
     tariffa = Tariffa(
+        edizione_id=edizione_attiva.id,
         tipo_evento=tipo_evento,
         fascia=fascia or None,
         prezzo_notte=_parse_float_opt(prezzo_notte),
@@ -1863,7 +2500,10 @@ def configurazione_aggiorna_tariffa(
     if redirect:
         return redirect
 
-    tariffa = db.query(Tariffa).filter(Tariffa.id == tariffa_id).first()
+    _edizione_attiva_con_blocco(db)
+    tariffa = db.query(Tariffa).filter(
+        Tariffa.id == tariffa_id, Tariffa.edizione.has(Edizione.stato == "attiva")
+    ).first()
     if not tariffa:
         raise HTTPException(status_code=404, detail="Tariffa non trovata.")
 
@@ -1908,7 +2548,10 @@ def configurazione_elimina_tariffa(tariffa_id: int, request: Request, db: Sessio
     if redirect:
         return redirect
 
-    tariffa = db.query(Tariffa).filter(Tariffa.id == tariffa_id).first()
+    _edizione_attiva_con_blocco(db)
+    tariffa = db.query(Tariffa).filter(
+        Tariffa.id == tariffa_id, Tariffa.edizione.has(Edizione.stato == "attiva")
+    ).first()
     if not tariffa:
         raise HTTPException(status_code=404, detail="Tariffa non trovata.")
 

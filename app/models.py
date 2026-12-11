@@ -5,11 +5,14 @@ from sqlalchemy import (
     Date,
     DateTime,
     ForeignKey,
+    Index,
     Integer,
     Numeric,
     String,
     Text,
+    UniqueConstraint,
     func,
+    text,
 )
 from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import declarative_base, relationship
@@ -27,10 +30,61 @@ STATI_ISCRIZIONE = {
 }
 
 
+class Edizione(Base):
+    __tablename__ = "edizioni"
+
+    id = Column(Integer, primary_key=True)
+    anno = Column(Integer, nullable=False)
+    stato = Column(String, nullable=False, default="bozza", server_default="bozza")
+
+    __table_args__ = (
+        CheckConstraint("anno BETWEEN 1 AND 9999", name="ck_edizioni_anno"),
+        CheckConstraint("stato IN ('bozza', 'attiva', 'chiusa')", name="ck_edizioni_stato"),
+        Index(
+            "uq_edizioni_attiva",
+            "stato",
+            unique=True,
+            postgresql_where=text("stato = 'attiva'"),
+            sqlite_where=text("stato = 'attiva'"),
+        ),
+    )
+
+
+class OperazioneEdizione(Base):
+    __tablename__ = "operazioni_edizione"
+
+    id = Column(Integer, primary_key=True)
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False)
+    tipo = Column(String, nullable=False)
+    stato = Column(String, nullable=False, default="in_corso", server_default="in_corso")
+    riferimento_tecnico = Column(String, nullable=False, unique=True)
+    oggetto_tipo = Column(String)
+    oggetto_id = Column(Integer)
+    creata_il = Column(DateTime(timezone=True), nullable=False, server_default=func.now())
+    risolta_il = Column(DateTime(timezone=True))
+    risolta_da = Column(String)
+    esito_accertato = Column(String)
+
+    edizione = relationship("Edizione")
+
+    __table_args__ = (
+        CheckConstraint(
+            "stato IN ('in_corso', 'incerta', 'conclusa')",
+            name="ck_operazioni_edizione_stato",
+        ),
+        CheckConstraint(
+            "esito_accertato IS NULL OR esito_accertato IN ('avvenuto', 'non_avvenuto')",
+            name="ck_operazioni_edizione_esito",
+        ),
+        Index("ix_operazioni_edizione_edizione_stato", "edizione_id", "stato"),
+    )
+
+
 class Famiglia(Base):
     __tablename__ = "famiglie"
 
     id = Column(Integer, primary_key=True)
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False, index=True)
     referente_nome = Column(String, nullable=False)
     referente_cognome = Column(String, nullable=False)
     email = Column(String, nullable=False)
@@ -39,6 +93,7 @@ class Famiglia(Base):
     token_ricevute = Column(String, unique=True, index=True)  # accesso alla pagina pubblica di upload ricevute
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    edizione = relationship("Edizione")
     partecipanti = relationship(
         "Partecipante", back_populates="famiglia", cascade="all, delete-orphan"
     )
@@ -105,6 +160,7 @@ class Tariffa(Base):
     __tablename__ = "tariffe"
 
     id = Column(Integer, primary_key=True)
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False, index=True)
     tipo_evento = Column(String, nullable=False)  # 'precun' | 'campo_famiglie' | 'cun_fest' | 'pranzo_cun'
     fascia = Column(String)  # 'Nord' | 'Altro' | NULL = tariffa base dell'evento (tutte le fasce)
     prezzo_notte = Column(Numeric)
@@ -117,6 +173,8 @@ class Tariffa(Base):
     valido_al = Column(Date)
     attivo = Column(Boolean, default=True)
 
+    edizione = relationship("Edizione")
+
 
 class PeriodoEvento(Base):
     """Finestra di date di ciascun evento/componente (PreCunFest, Campo Famiglie,
@@ -126,9 +184,16 @@ class PeriodoEvento(Base):
     __tablename__ = "periodi_evento"
 
     id = Column(Integer, primary_key=True)
-    tipo_evento = Column(String, nullable=False, unique=True)  # 'precun' | 'campo_famiglie' | 'cun_fest' | 'pranzo_cun'
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False, index=True)
+    tipo_evento = Column(String, nullable=False)  # 'precun' | 'campo_famiglie' | 'cun_fest' | 'pranzo_cun'
     data_inizio = Column(Date)
     data_fine = Column(Date)
+
+    edizione = relationship("Edizione")
+
+    __table_args__ = (
+        UniqueConstraint("edizione_id", "tipo_evento", name="uq_periodi_evento_edizione_tipo"),
+    )
 
 
 class Operatore(Base):

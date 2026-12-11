@@ -9,6 +9,19 @@ SESSION_MAX_AGE_SECONDS = 60 * 60 * 8  # 8 ore
 
 pwd_context = CryptContext(schemes=["bcrypt"], deprecated="auto")
 _serializer = URLSafeTimedSerializer(SECRET_KEY, salt="operatore-session")
+_serializer_edizioni = URLSafeTimedSerializer(SECRET_KEY, salt="edizioni-form")
+
+
+def crea_token_edizioni(username: str) -> str:
+    return _serializer_edizioni.dumps({"username": username})
+
+
+def verifica_token_edizioni(token: str, username: str) -> bool:
+    try:
+        dati = _serializer_edizioni.loads(token, max_age=SESSION_MAX_AGE_SECONDS)
+    except (BadSignature, SignatureExpired):
+        return False
+    return isinstance(dati, dict) and dati.get("username") == username
 
 
 def hash_password(password: str) -> str:

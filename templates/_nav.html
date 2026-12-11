@@ -11,6 +11,7 @@
             <a class="nav-link {% if request.url.path == '/report-pasti' %}active{% endif %}" href="/report-pasti" {% if request.url.path == '/report-pasti' %}aria-current="page"{% endif %}>Report pasti</a>
             {% if is_admin_operatore(request) %}
             <a class="nav-link {% if request.url.path == '/configurazione' %}active{% endif %}" href="/configurazione" {% if request.url.path == '/configurazione' %}aria-current="page"{% endif %}>Configurazione</a>
+            <a class="nav-link {% if request.url.path == '/edizioni' %}active{% endif %}" href="/edizioni" {% if request.url.path == '/edizioni' %}aria-current="page"{% endif %}>Edizioni</a>
             {% endif %}
         </nav>
         <div class="operator-account">

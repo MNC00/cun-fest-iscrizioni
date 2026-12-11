@@ -356,11 +356,12 @@ document.addEventListener("DOMContentLoaded", function () {
             .then(({ ok, data }) => {
                 if (ok) {
                     mostraAlert(
-                        "success",
+                        data.avviso_email ? "warning" : "success",
                         "Iscrizione inviata con successo! Famiglia #" +
                             data.famiglia_id +
                             ", partecipanti registrati: " +
-                            data.partecipanti_ids.length
+                            data.partecipanti_ids.length +
+                            (data.avviso_email ? ". " + data.avviso_email : "")
                     );
                     form.reset();
                     container.innerHTML = "";

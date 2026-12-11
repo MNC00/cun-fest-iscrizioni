@@ -13,6 +13,16 @@
     <p class="public-eyebrow mt-3">CUN Fest · PgSTIMM</p>
     <h1 class="h4 mb-4 mt-2">CUN Fest &mdash; Carica ricevuta di pagamento</h1>
 
+    {% if risultati %}
+    <div class="alert alert-info">
+        <p>Esito dei file inviati:</p>
+        <ul class="mb-0">
+            {% for risultato in risultati %}
+            <li>{{ risultato.nome }}: {{ risultato.esito }}</li>
+            {% endfor %}
+        </ul>
+    </div>
+    {% endif %}
     {% if request.query_params.get('ok') == '1' %}
     <div class="alert alert-success">Ricevuta caricata con successo. Grazie!</div>
     {% endif %}

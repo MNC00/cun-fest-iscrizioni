@@ -21,9 +21,13 @@
 
     {% if gia_annullata %}
         {% if esito_ok %}
+        {% if avviso_email %}
+        <div class="alert alert-warning">Annullamento registrato. {{ avviso_email }}</div>
+        {% else %}
         <div class="alert alert-success">
             Fatto: l'annullamento è stato registrato e ti abbiamo inviato una email di conferma.
         </div>
+        {% endif %}
         {% else %}
         <div class="alert alert-info">
             Questa iscrizione ({{ partecipante.nome }} {{ partecipante.cognome }}) risulta già annullata.

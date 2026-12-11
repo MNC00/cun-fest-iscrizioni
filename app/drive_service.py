@@ -118,6 +118,7 @@ def carica_ricevuta_drive(
     contenuto: bytes,
     content_type: str,
     folder_id: str | None = None,
+    riferimento_tecnico: str | None = None,
 ) -> str:
     """Carica una ricevuta nella cartella configurata e restituisce l'ID Drive."""
     folder_id = (folder_id or os.getenv("GOOGLE_DRIVE_FOLDER_ID", "")).strip()
@@ -125,7 +126,10 @@ def carica_ricevuta_drive(
         raise DriveServiceError("Configura GOOGLE_DRIVE_FOLDER_ID per attivare la copia su Drive.")
 
     token = _access_token()
-    metadata = json.dumps({"name": nome_file, "parents": [folder_id]})
+    dati_metadata: dict[str, object] = {"name": nome_file, "parents": [folder_id]}
+    if riferimento_tecnico:
+        dati_metadata["appProperties"] = {"riferimentoTecnico": riferimento_tecnico}
+    metadata = json.dumps(dati_metadata)
     try:
         risposta = httpx.post(
             UPLOAD_URL,

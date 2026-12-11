@@ -1,130 +1,72 @@
-# Procedura: nuova edizione / reset annuale
+# Preparare una nuova edizione
 
-Guida operativa per azzerare il gestionale e prepararlo per una nuova
-edizione del festival. Da seguire quando l'edizione corrente è chiusa
-(pagamenti saldati, comunicazioni finali inviate).
+> **Verificata solo in locale:** non usare questa procedura su dati reali
+> prima della verifica della migrazione e di un'autorizzazione separata.
+> Non eseguire il vecchio reset annuale: cancella dati invece di conservarli.
 
-## 0. Backup (consigliato)
+## Prima installazione della modifica
 
-Prima di cancellare qualsiasi dato, esporta un backup dal pannello Supabase
-(Database → Backups) o con `pg_dump`, utile per storico/contabilità.
+Per un database già esistente occorre una migrazione distinta dalla
+pubblicazione dell'app. Prima di ogni esecuzione reale occorre verificare
+schema, anno iniziale e appartenenza dei dati, nonché copia di sicurezza e
+ripristino. La procedura e i suoi limiti sono descritti in
+[GUIDA_MIGRAZIONE_EDIZIONI.md](sql/GUIDA_MIGRAZIONE_EDIZIONI.md).
+La migrazione sperimentale non è un'istruzione a intervenire su Supabase.
 
-## 1. Reset dei dati
+## Preparare la bozza
 
-Nel SQL Editor di Supabase esegui, in ordine:
+1. Un amministratore attivo apre **Edizioni**, inserisce l'anno e crea la
+   bozza. Date e tariffe iniziano vuote: l'edizione attiva non cambia.
+2. In **Modifica bozza**, configura date e tariffe della nuova edizione.
+   Gli account operatore restano condivisi.
+3. Per attivare serve almeno un evento valido. Per gli eventi ordinari
+   occorrono inizio e fine, in ordine; per il solo pranzo CUN è sufficiente
+   l'inizio, con fine facoltativa. Un evento senza periodo valido non può
+   essere usato per le iscrizioni.
+4. Le tariffe possono essere aggiunte anche successivamente. Senza tariffa,
+   l'iscrizione resta registrata e il prezzo può rimanere da calcolare.
+   I nuovi calcoli usano l'anno dell'edizione associata; i prezzi storici
+   non vengono ricalcolati automaticamente.
 
-1. `sql/reset_dati.sql` — svuota iscrizioni, partecipanti, pagamenti, log
-   eventi e tariffe (mantiene gli account operatore). Elimina anche le righe
-   di `ricevute_pagamento` (via CASCADE), ma **non** i file già caricati su
-   Supabase Storage: svuota manualmente il bucket (Storage → bucket
-   ricevute-pagamento → seleziona tutto → elimina) se vuoi liberare spazio.
-2. Se serve ripartire anche da capo con gli account operatore, decommenta
-   la riga finale dello stesso script prima di eseguirlo.
+Gli amministratori gestiscono gli account anche da **Configurazione**.
+Eventuali variazioni di dominio, mittente o configurazione dell'ambiente
+richiedono una verifica separata: non riportare credenziali nella guida,
+nei test o nelle comunicazioni.
 
-Se invece stai facendo una **installazione nuova** (nuovo progetto Supabase,
-mai avviato prima), esegui `sql/schema.sql` per creare tutte le tabelle da
-zero (è idempotente, può essere rieseguito senza rischi).
+## Controllare e attivare
 
-## 2. Configura le tariffe e i periodi della nuova edizione
+L'amministratore apre il riepilogo di attivazione, verifica anno, date e
+tariffe e conferma esplicitamente. La precedente edizione viene chiusa e
+la bozza diventa attiva. Le iscrizioni e i pagamenti precedenti restano
+conservati; i vecchi link personali non sono più utilizzabili.
 
-**Novità: sezione "Configurazione" per operatori amministratori.** Da
-`/configurazione` (visibile in menu solo agli operatori con ruolo
-amministratore) puoi ora gestire date evento, tariffe e account operatore
-direttamente da interfaccia web, senza toccare SQL a mano. Le istruzioni SQL
-qui sotto restano valide come alternativa/fallback (es. per bulk-insert
-iniziali più comodi da script) ma per la gestione ordinaria conviene usare la
-UI.
+L'attivazione viene rifiutata se vi sono operazioni in corso o con esito
+incerto. Da **Controlla le operazioni in sospeso**, un amministratore attivo
+può consultare i riferimenti tecnici. Il trascorrere del tempo o un timeout
+non dimostrano che un'email, un caricamento o un'eliminazione siano conclusi.
 
-Quando i prezzi ufficiali sono noti, inseriscili in `tariffe` (dalla UI in
-`/configurazione?sezione=tariffe`, oppure adattando `sql/seed_tariffe_esempio.sql`):
-una riga base per ciascun tipo di evento (`precun`, `campo_famiglie`,
-`cun_fest`, `pranzo_cun`, con fascia "Base (tutte le fasce)" = `NULL`) più,
-solo se serve un prezzo diverso, righe di override con fascia `Nord` o `Altro`.
+Prima di registrare una risoluzione, l'amministratore deve accertare sia
+l'esito sia che l'operazione non sia ancora in corso, quindi attestarlo
+esplicitamente nella pagina protetta. Il sistema non può verificare la
+veridicità dell'attestazione. Se non è possibile verificare l'esito, o se
+file e dati risultano incoerenti, lasciare il blocco e non riprovare
+automaticamente. L'identificativo email è un `Message-ID`; quello Drive è
+inserito nelle proprietà tecniche del file. La possibilità di ritrovarli
+presso i fornitori non è stata verificata né garantita.
 
-**Sconto giovani — aggiorna `ANNO_RIFERIMENTO`:** in `app/calcolo.py` la
-costante `ANNO_RIFERIMENTO` (in cima al file) definisce l'anno rispetto al
-quale si calcola l'età di un partecipante (`ANNO_RIFERIMENTO - anno di nascita
-<= 30` → si applica `sconto_giovani_percentuale` della tariffa). Va aggiornata
-a mano ad ogni edizione con l'anno del festival, altrimenti lo sconto verrà
-calcolato con l'età sbagliata. Questa è l'unica impostazione pivotale rimasta
-nel codice (non in UI), perché richiede una modifica di file e deploy.
+Per invii multipli, controllare l'esito di ciascun file: quelli confermati
+restano registrati anche se altri falliscono o sono incerti. Non ricaricare
+un file dall'esito incerto senza prima accertare cosa sia avvenuto.
 
-**Date dell'evento — tabella `periodi_evento`:** ogni riga (`precun`,
-`campo_famiglie`, `cun_fest`, `pranzo_cun`) ha una propria `data_inizio`/
-`data_fine`, indipendente dalle tariffe. L'app rifiuta lato server le
-iscrizioni con data di arrivo/partenza fuori dall'unione dei periodi degli
-eventi selezionati dal partecipante (es. chi fa PreCunFest+CunFest deve stare
-nell'unione dei due periodi). Per "Solo pranzo CUN" la data non viene chiesta
-all'utente: viene impostata automaticamente da `periodi_evento.pranzo_cun`
-(deve avere `data_inizio` valorizzata, `data_fine` opzionale se il pranzo dura
-un solo giorno). Aggiorna le date da `/configurazione?sezione=periodi`, oppure via SQL:
+## Storico e verifiche
 
-```sql
-UPDATE periodi_evento SET data_inizio = '2027-08-01', data_fine = '2027-08-03' WHERE tipo_evento = 'precun';
-UPDATE periodi_evento SET data_inizio = '2027-08-03', data_fine = '2027-08-10' WHERE tipo_evento = 'cun_fest';
--- ecc. (vedi sql/seed_tariffe_esempio.sql per tutti gli esempi)
-```
+Da **Edizioni**, un amministratore attivo può consultare lo storico di
+un'edizione chiusa in sola lettura: iscrizioni e importi/stati di pagamento
+sono separati dalle altre edizioni. Ricevute e collegamenti ai file non sono
+mostrati nello storico; i riferimenti esistenti non vengono cancellati
+automaticamente.
 
-Finché una riga di `periodi_evento` ha le date a `NULL`, l'app non applica
-alcun vincolo sulle date per quell'evento (utile se apri le iscrizioni prima
-di aver deciso le date definitive) — eccetto per `pranzo_cun`, per cui la
-data è obbligatoria (senza di essa il calcolo del prezzo fallisce con errore
-esplicito).
-
-Se i prezzi non sono ancora noti al momento dell'apertura iscrizioni, non è
-un problema: l'app supporta iscrizioni con `tariffe` vuota (i prezzi restano
-`None` finché un operatore non lancia il ricalcolo da `/dashboard`, che invia
-automaticamente l'email di aggiornamento prezzo a tutti gli interessati).
-
-## 3. Account operatori
-
-- Se gli account restano invariati, non serve fare nulla.
-- **Novità: ruolo amministratore.** Un operatore con `is_admin = TRUE` vede
-  in menu la voce "Configurazione" (date evento, tariffe, gestione altri
-  operatori); un operatore normale no. Una volta che esiste almeno un
-  amministratore, la gestione ordinaria di operatori/tariffe/date può
-  avvenire tutta da `/configurazione`, senza più bisogno di questo script o
-  di SQL manuale.
-- **Bootstrap del primo amministratore** (necessario su un'installazione
-  nuova, o dopo aver eseguito `sql/alter_operatore_admin.sql` su un DB
-  esistente, perché nessun operatore parte come admin automaticamente):
-
-  ```bash
-  python scripts/crea_operatore.py --username tuo_username --password "..." --admin
-  ```
-
-  (oppure `UPDATE operatori SET is_admin = TRUE WHERE username = '...';` via SQL)
-
-- Per aggiungere un nuovo operatore o resettare una password da riga di
-  comando (alternativa alla UI):
-
-  ```bash
-  python scripts/crea_operatore.py
-  ```
-
-  (accetta anche `--username`, `--password`, `--nome`, `--admin` per uso non
-  interattivo; **attenzione**: `--disattiva` e `--admin` vanno ripassati ad
-  ogni esecuzione sullo stesso operatore, altrimenti vengono azzerati)
-
-- Per disattivare un operatore che non fa più parte dello staff, ri-esegui lo
-  script con `--disattiva` sullo stesso username (oppure usa il pulsante
-  "Attivo" in `/configurazione?sezione=operatori`).
-
-## 4. Variabili d'ambiente
-
-Verifica/aggiorna in `.env` (locale) e nelle Environment Variables di Render
-(produzione):
-
-- `BASE_URL` — se cambia il dominio dell'edizione.
-- `GMAIL_CLIENT_ID` / `GMAIL_CLIENT_SECRET` / `GMAIL_REFRESH_TOKEN` / `GMAIL_SENDER_EMAIL` — se cambia il mittente ufficiale (rigenerare il refresh token con `scripts/gmail_oauth_setup.py` per il nuovo account).
-- `DATABASE_URL` / `SECRET_KEY` — di norma invariati tra edizioni.
-
-## 5. Verifica finale
-
-- Apri `/iscriviti` e invia un'iscrizione di prova.
-- Fai login su `/login` e controlla `/dashboard`, `/pagamenti`,
-  `/report-pasti`.
-- Se le tariffe sono già note, verifica che il prezzo calcolato sia corretto.
-- Cancella eventuali iscrizioni di prova con "Annulla iscrizione" o via SQL.
-
-A questo punto il sistema è pronto per la nuova edizione.
+Eseguire prove solo con dati inventati e dopo aver verificato che database,
+email, Drive e Storage non siano quelli reali. Non usare iscrizioni di prova
+su sistemi reali né cancellarle via SQL come scorciatoia. Una prova locale
+non dimostra la configurazione o il funzionamento dei servizi esterni reali.

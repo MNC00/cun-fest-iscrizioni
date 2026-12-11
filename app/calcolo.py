@@ -2,9 +2,8 @@ from datetime import date, timedelta
 
 from sqlalchemy.orm import Session
 
-from app.models import STATO_ATTIVA, LogEvento, Partecipante, PeriodoEvento, Tariffa
+from app.models import STATO_ATTIVA, Edizione, Famiglia, LogEvento, Partecipante, PeriodoEvento, Tariffa
 
-ANNO_RIFERIMENTO = 2026
 ETA_LIMITE_SCONTO_GIOVANI = 30
 
 PASTI_VALIDI = {"colazione", "pranzo", "cena"}
@@ -55,9 +54,13 @@ def _componenti_ordinati_per_prezzo(partecipante: Partecipante) -> list:
     return ordine
 
 
-def _mappa_periodi(db: Session) -> dict:
+def _mappa_periodi(db: Session, edizione_id: int | None = None) -> dict:
     """Ritorna {tipo_evento: (data_inizio, data_fine)} per tutte le righe di periodi_evento."""
-    righe = db.query(PeriodoEvento).all()
+    condizione = (
+        PeriodoEvento.edizione.has(Edizione.stato == "attiva")
+        if edizione_id is None else PeriodoEvento.edizione_id == edizione_id
+    )
+    righe = db.query(PeriodoEvento).filter(condizione).all()
     return {r.tipo_evento: (r.data_inizio, r.data_fine) for r in righe}
 
 
@@ -79,7 +82,9 @@ def _categoria_per_giorno(giorno: date, componenti: list, periodi: dict) -> str:
     return componenti[0] if componenti else "cun_fest"
 
 
-def ottieni_periodo_evento(db: Session, tipi_evento: list | None = None) -> tuple:
+def ottieni_periodo_evento(
+    db: Session, tipi_evento: list | None = None, edizione_id: int | None = None
+) -> tuple:
     """Ritorna (data_min, data_max) del periodo valido, unione delle finestre
     configurate in `periodi_evento` per i tipi di evento indicati (o per tutti
     i tipi configurati se tipi_evento è None).
@@ -87,7 +92,11 @@ def ottieni_periodo_evento(db: Session, tipi_evento: list | None = None) -> tupl
     Se nessuna finestra è configurata per i tipi richiesti, ritorna (None, None):
     nessun vincolo applicato (coerente con lo scenario "date non ancora note").
     """
-    query = db.query(PeriodoEvento.data_inizio, PeriodoEvento.data_fine)
+    condizione = (
+        PeriodoEvento.edizione.has(Edizione.stato == "attiva")
+        if edizione_id is None else PeriodoEvento.edizione_id == edizione_id
+    )
+    query = db.query(PeriodoEvento.data_inizio, PeriodoEvento.data_fine).filter(condizione)
     if tipi_evento is not None:
         query = query.filter(PeriodoEvento.tipo_evento.in_(tipi_evento))
     righe = query.all()
@@ -100,13 +109,24 @@ def ottieni_periodo_evento(db: Session, tipi_evento: list | None = None) -> tupl
     return data_min, data_max
 
 
-def _trova_tariffa(db: Session, tipo_evento: str, fascia: str) -> Tariffa:
+def _trova_tariffa(
+    db: Session, tipo_evento: str, fascia: str, edizione_id: int | None = None
+) -> Tariffa:
     """Cerca la tariffa attiva per (tipo_evento, fascia); se non c'è un
     override specifico per quella fascia, ricade sulla tariffa base
     dell'evento (fascia NULL)."""
+    condizione = (
+        Tariffa.edizione.has(Edizione.stato == "attiva")
+        if edizione_id is None else Tariffa.edizione_id == edizione_id
+    )
     tariffa = (
         db.query(Tariffa)
-        .filter(Tariffa.tipo_evento == tipo_evento, Tariffa.fascia == fascia, Tariffa.attivo.is_(True))
+        .filter(
+            condizione,
+            Tariffa.tipo_evento == tipo_evento,
+            Tariffa.fascia == fascia,
+            Tariffa.attivo.is_(True),
+        )
         .first()
     )
     if tariffa:
@@ -114,7 +134,12 @@ def _trova_tariffa(db: Session, tipo_evento: str, fascia: str) -> Tariffa:
 
     tariffa = (
         db.query(Tariffa)
-        .filter(Tariffa.tipo_evento == tipo_evento, Tariffa.fascia.is_(None), Tariffa.attivo.is_(True))
+        .filter(
+            condizione,
+            Tariffa.tipo_evento == tipo_evento,
+            Tariffa.fascia.is_(None),
+            Tariffa.attivo.is_(True),
+        )
         .first()
     )
     if not tariffa:
@@ -125,7 +150,9 @@ def _trova_tariffa(db: Session, tipo_evento: str, fascia: str) -> Tariffa:
 
 
 
-def _applica_tetto_e_sconto(prezzo_lordo: float, tariffa: Tariffa, partecipante: Partecipante) -> tuple:
+def _applica_tetto_e_sconto(
+    prezzo_lordo: float, tariffa: Tariffa, partecipante: Partecipante, anno_edizione: int
+) -> tuple:
     """Applica il tetto di spesa e lo sconto giovani, condivisi tra tutti i percorsi di calcolo."""
     if tariffa.tetto_spesa_fascia is not None and prezzo_lordo > float(tariffa.tetto_spesa_fascia):
         prezzo_lordo = float(tariffa.tetto_spesa_fascia)
@@ -133,7 +160,7 @@ def _applica_tetto_e_sconto(prezzo_lordo: float, tariffa: Tariffa, partecipante:
     sconto_eta = 0.0
     eta = None
     if partecipante.data_nascita:
-        eta = ANNO_RIFERIMENTO - partecipante.data_nascita.year
+        eta = anno_edizione - partecipante.data_nascita.year
         if eta <= ETA_LIMITE_SCONTO_GIOVANI:
             sconto_percentuale = float(tariffa.sconto_giovani_percentuale or 0)
             sconto_eta = prezzo_lordo * (sconto_percentuale / 100)
@@ -157,18 +184,19 @@ def _salva_e_logga(partecipante: Partecipante, db: Session, dettagli: dict) -> d
     )
     db.add(log)
     db.add(partecipante)
-    db.commit()
-    db.refresh(partecipante)
+    db.flush()
 
     return dettagli
 
 
-def _calcola_prezzo_solo_pranzo_cun(partecipante: Partecipante, db: Session) -> dict:
+def _calcola_prezzo_solo_pranzo_cun(
+    partecipante: Partecipante, db: Session, edizione: Edizione
+) -> dict:
     """'Solo pranzo CUN' è un giorno fisso e un prezzo flat (nessuna notte, un
     solo pranzo): se le date non sono valorizzate le imposta automaticamente
     dalla finestra configurata in periodi_evento per 'pranzo_cun'."""
     if not partecipante.data_arrivo or not partecipante.data_partenza:
-        data_inizio, data_fine = ottieni_periodo_evento(db, ["pranzo_cun"])
+        data_inizio, data_fine = ottieni_periodo_evento(db, ["pranzo_cun"], edizione.id)
         if not data_inizio:
             raise CalcoloPrezzoError(
                 "Data del pranzo CUN non ancora configurata (tabella periodi_evento)."
@@ -179,9 +207,9 @@ def _calcola_prezzo_solo_pranzo_cun(partecipante: Partecipante, db: Session) -> 
     partecipante.pasto_arrivo = "pranzo"
     partecipante.pasto_partenza = "pranzo"
 
-    tariffa = _trova_tariffa(db, "pranzo_cun", partecipante.fascia_prezzo)
+    tariffa = _trova_tariffa(db, "pranzo_cun", partecipante.fascia_prezzo, edizione.id)
     prezzo_lordo = float(tariffa.prezzo_pranzo or 0)
-    prezzo_lordo, sconto_eta, eta = _applica_tetto_e_sconto(prezzo_lordo, tariffa, partecipante)
+    prezzo_lordo, sconto_eta, eta = _applica_tetto_e_sconto(prezzo_lordo, tariffa, partecipante, edizione.anno)
     prezzo_netto = prezzo_lordo - sconto_eta
 
     dettagli = {
@@ -218,8 +246,19 @@ def calcola_prezzo_partecipante(partecipante: Partecipante, db: Session) -> dict
             "Impossibile calcolare il prezzo: l'iscrizione è stata annullata."
         )
 
+    edizione = (
+        db.query(Edizione)
+        .join(Famiglia, Famiglia.edizione_id == Edizione.id)
+        .filter(Famiglia.id == partecipante.famiglia_id, Edizione.stato == "attiva")
+        .populate_existing()
+        .with_for_update(read=True, of=Edizione)
+        .one_or_none()
+    )
+    if not edizione:
+        raise CalcoloPrezzoError("Impossibile calcolare il prezzo: l'iscrizione non appartiene all'edizione attiva.")
+
     if partecipante.flag_solo_pranzo_cun:
-        return _calcola_prezzo_solo_pranzo_cun(partecipante, db)
+        return _calcola_prezzo_solo_pranzo_cun(partecipante, db, edizione)
 
     if not partecipante.data_arrivo or not partecipante.data_partenza:
         raise CalcoloPrezzoError("Il partecipante non ha date di arrivo/partenza valide.")
@@ -231,7 +270,7 @@ def calcola_prezzo_partecipante(partecipante: Partecipante, db: Session) -> dict
     if not componenti:
         raise CalcoloPrezzoError("Il partecipante non ha selezionato alcun evento.")
 
-    periodi = _mappa_periodi(db)
+    periodi = _mappa_periodi(db, edizione.id)
 
     # Una notte per ogni giorno tra arrivo (incluso) e partenza (escluso).
     notti_giorni = []
@@ -254,7 +293,7 @@ def calcola_prezzo_partecipante(partecipante: Partecipante, db: Session) -> dict
 
     def ottieni_tariffa(categoria: str) -> Tariffa:
         if categoria not in tariffe_cache:
-            tariffe_cache[categoria] = _trova_tariffa(db, categoria, partecipante.fascia_prezzo)
+            tariffe_cache[categoria] = _trova_tariffa(db, categoria, partecipante.fascia_prezzo, edizione.id)
         return tariffe_cache[categoria]
 
     prezzo_lordo = 0.0
@@ -283,7 +322,9 @@ def calcola_prezzo_partecipante(partecipante: Partecipante, db: Session) -> dict
 
     categoria_principale = componenti[0]
     tariffa_principale = ottieni_tariffa(categoria_principale)
-    prezzo_lordo, sconto_eta, eta = _applica_tetto_e_sconto(prezzo_lordo, tariffa_principale, partecipante)
+    prezzo_lordo, sconto_eta, eta = _applica_tetto_e_sconto(
+        prezzo_lordo, tariffa_principale, partecipante, edizione.anno
+    )
     prezzo_netto = prezzo_lordo - sconto_eta
 
     dettagli = {
@@ -395,6 +436,7 @@ def genera_report_pasti(db: Session, tipo_evento: str | None = None) -> list:
         Partecipante.stato_iscrizione != "Annullata",
         Partecipante.data_arrivo.isnot(None),
         Partecipante.data_partenza.isnot(None),
+        Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
     )
     if tipo_evento:
         colonna = COLONNA_EVENTO.get(tipo_evento)
@@ -449,6 +491,7 @@ def conta_bosco_domenica(db: Session, tipo_evento: str | None = None) -> dict:
     query = db.query(Partecipante).filter(
         Partecipante.stato_iscrizione != "Annullata",
         Partecipante.flag_bosco_domenica.is_(True),
+        Partecipante.famiglia.has(Famiglia.edizione.has(Edizione.stato == "attiva")),
     )
     if tipo_evento:
         colonna = COLONNA_EVENTO.get(tipo_evento)

@@ -44,11 +44,11 @@ class PaginaTests(unittest.TestCase):
         from app import main
 
         database = Mock(spec=["query"])
-        database.query.return_value.all.return_value = []
+        database.query.return_value.filter.return_value.all.return_value = []
         with patch.object(main.templates, "TemplateResponse"):
             main.form_iscrizione(Mock(), database)
         database.query.assert_called_once_with(main.PeriodoEvento)
-        database.query.return_value.all.assert_called_once_with()
+        database.query.return_value.filter.return_value.all.assert_called_once_with()
 
     def test_il_template_effettivo_contiene_il_form_riconosciuto(self):
         template = Path(__file__).resolve().parents[1] / "templates" / "form_iscrizione.html"

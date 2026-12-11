@@ -19,6 +19,11 @@
     <div class="alert alert-success">Copia della ricevuta su Google Drive completata.</div>
     {% elif request.query_params.get('drive') == 'errore' %}
     <div class="alert alert-warning">Copia Drive non riuscita. La ricevuta resta disponibile su Supabase; puoi riprovare dalla riga qui sotto.</div>
+    {% elif request.query_params.get('drive') == 'incerto' %}
+    <div class="alert alert-warning">Esito della copia Drive incerto. Non riprovare: contatta un amministratore per verificare.</div>
+    {% endif %}
+    {% if request.query_params.get('eliminazione') == 'incerta' %}
+    <div class="alert alert-warning">Esito dell'eliminazione incerto. Contatta un amministratore per verificare.</div>
     {% endif %}
 
     <div class="card shadow-sm mb-3">
@@ -105,9 +110,13 @@
                                 <span class="badge bg-success">Drive: copiata</span>
                                 {% elif ricevuta.drive_copia_stato == "errore" %}
                                 <span class="badge bg-warning text-dark">Drive: da copiare</span>
+                                {% if ricevuta.id not in ricevute_bloccate %}
                                 <form method="post" action="/pagamenti/ricevute/{{ ricevuta.id }}/drive-retry" class="d-inline">
                                     <button type="submit" class="btn btn-outline-primary btn-sm py-0 px-1">Riprova copia</button>
                                 </form>
+                                {% else %}
+                                <span class="small">Operazione da verificare</span>
+                                {% endif %}
                                 {% elif ricevuta.drive_copia_stato == "non_configurata" %}
                                 <span class="badge bg-secondary">Drive non configurato</span>
                                 {% endif %}

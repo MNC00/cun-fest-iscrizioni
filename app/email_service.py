@@ -416,6 +416,7 @@ def invia_email(
     oggetto: str,
     contenuto_html: str,
     contenuto_testo: str | None = None,
+    riferimento_tecnico: str | None = None,
 ) -> None:
     """Invia una email tramite la Gmail API (HTTPS, OAuth2), autenticata come
     l'account Gmail configurato — non SMTP, quindi funziona anche su hosting
@@ -440,6 +441,8 @@ def invia_email(
     messaggio["Subject"] = oggetto
     messaggio["From"] = sender_email
     messaggio["To"] = destinatario
+    if riferimento_tecnico is not None:
+        messaggio["Message-ID"] = f"<{riferimento_tecnico}@cunfest.invalid>"
     messaggio.attach(MIMEText(contenuto_testo or _html_a_testo(contenuto_html), "plain", "utf-8"))
     messaggio.attach(MIMEText(contenuto_html, "html", "utf-8"))
 
@@ -481,31 +484,49 @@ def invia_conferma_iscrizione(email: str, contesto: dict) -> None:
     invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
 
 
-def invia_conferma_nucleo(email: str, contesti: list[dict]) -> None:
+def invia_conferma_nucleo(
+    email: str, contesti: list[dict], riferimento_tecnico: str | None = None
+) -> None:
     """Invia una sola email di conferma per tutti i partecipanti del nucleo inviati insieme."""
     pacchetto = costruisci_email_conferma_nucleo(contesti)
-    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
+    invia_email(
+        email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
+        riferimento_tecnico=riferimento_tecnico,
+    )
 
 
-def invia_aggiornamento_prezzo(email: str, contesto: dict) -> None:
+def invia_aggiornamento_prezzo(
+    email: str, contesto: dict, riferimento_tecnico: str | None = None
+) -> None:
     """Invia l'email con il prezzo aggiornato per un singolo partecipante."""
     pacchetto = costruisci_email_aggiornamento(contesto)
-    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
+    invia_email(
+        email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
+        riferimento_tecnico=riferimento_tecnico,
+    )
 
 
-def invia_annullamento(email: str, nome: str) -> None:
+def invia_annullamento(email: str, nome: str, riferimento_tecnico: str | None = None) -> None:
     """Invia l'email di conferma annullamento per una singola iscrizione."""
     pacchetto = costruisci_email_annullamento({"nome": nome})
-    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
+    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
+                riferimento_tecnico=riferimento_tecnico)
 
 
-def invia_annullamento_nucleo(email: str, nomi: Iterable[str]) -> None:
+def invia_annullamento_nucleo(
+    email: str, nomi: Iterable[str], riferimento_tecnico: str | None = None
+) -> None:
     """Invia un'unica email di recap per l'annullamento di un intero nucleo familiare."""
     pacchetto = costruisci_email_annullamento_nucleo({"nomi": list(nomi)})
-    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
+    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
+                riferimento_tecnico=riferimento_tecnico)
 
 
-def invia_comunicazione_massa(email: str, nome: str, oggetto: str, testo_libero: str) -> None:
+def invia_comunicazione_massa(
+    email: str, nome: str, oggetto: str, testo_libero: str,
+    riferimento_tecnico: str | None = None,
+) -> None:
     """Invia un'email di comunicazione di massa personalizzata nel saluto."""
     pacchetto = costruisci_email_massa(nome, oggetto, testo_libero)
-    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"])
+    invia_email(email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
+                riferimento_tecnico=riferimento_tecnico)
