@@ -1,0 +1,190 @@
+import { randomUUID } from "node:crypto";
+import type { Locator, Page } from "@playwright/test";
+import { expect, test } from "./fixtures";
+
+async function compilaPartecipante(blocco: Locator, nome: string, evento = "CunFest") {
+  await blocco.locator('[data-field="nome"]').fill(nome);
+  await blocco.locator('[data-field="cognome"]').fill("Prova");
+  await blocco.getByLabel(evento, { exact: true }).check();
+
+  const arrivo = blocco.locator('[data-field="data_arrivo"]');
+  const partenza = blocco.locator('[data-field="data_partenza"]');
+  await expect(arrivo).toBeEnabled();
+  const primoGiorno = await arrivo.getAttribute("min");
+  if (!primoGiorno) {
+    throw new Error("Il periodo dell'evento non è disponibile nell'ambiente di prova.");
+  }
+  await arrivo.fill(primoGiorno);
+  await partenza.fill(primoGiorno);
+}
+
+async function inviaIscrizione(page: Page, numeroPartecipanti: number) {
+  const risposta = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/iscriviti" &&
+      response.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Invia iscrizione" }).click();
+  const risultato = await risposta;
+  expect(risultato.ok()).toBeTruthy();
+  await expect(page.getByRole("alert")).toContainText(
+    `partecipanti registrati: ${numeroPartecipanti}`,
+  );
+  return risultato;
+}
+
+test("iscrizione singola", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+  await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+  await inviaIscrizione(page, 1);
+});
+
+test("iscrizione familiare", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.getByLabel("Nucleo familiare (più persone)").check();
+  await page.locator('[name="referente_nome"]').fill("Referente");
+  await page.locator('[name="referente_cognome"]').fill("Prova");
+  await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+  await page.getByRole("button", { name: "Aggiungi partecipante" }).click();
+
+  const blocchi = page.locator(".partecipante-block");
+  await expect(blocchi).toHaveCount(2);
+  await compilaPartecipante(blocchi.nth(0), "Alfa");
+  await compilaPartecipante(blocchi.nth(1), "Beta");
+  await inviaIscrizione(page, 2);
+});
+
+test("scelte della cena indipendenti e associate ai familiari nell'invio", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.getByLabel("Nucleo familiare (più persone)").check();
+  await page.locator('[name="referente_nome"]').fill("Referente");
+  await page.locator('[name="referente_cognome"]').fill("Prova");
+  await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+  await page.getByRole("button", { name: "Aggiungi partecipante" }).click();
+  const blocchi = page.locator(".partecipante-block");
+  await compilaPartecipante(blocchi.nth(0), "Alfa");
+  await compilaPartecipante(blocchi.nth(1), "Beta");
+  const primo = blocchi.nth(0);
+  const secondo = blocchi.nth(1);
+  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  await secondo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  await primo.getByLabel("Al ristorante").check();
+  await secondo.getByLabel("Mi organizzo autonomamente").check();
+  await primo.getByLabel("Mi organizzo autonomamente").check();
+  await expect(primo.getByLabel("Al ristorante")).not.toBeChecked();
+  await expect(secondo.getByLabel("Mi organizzo autonomamente")).toBeChecked();
+  await primo.getByLabel("Al ristorante").check();
+  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").uncheck();
+  await expect(primo.locator('[data-field="flag_cena_ristorante_domenica"][value="true"]')).not.toBeChecked();
+  await expect(secondo.getByLabel("Mi organizzo autonomamente")).toBeChecked();
+  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  await primo.getByLabel("Al ristorante").check();
+
+  const risposta = await inviaIscrizione(page, 2);
+  const dati = risposta.request().postDataJSON() as {
+    partecipanti: Array<{ nome: string; flag_cena_ristorante_domenica: boolean | null }>;
+  };
+  expect(dati.partecipanti.map(({ nome, flag_cena_ristorante_domenica }) => ({
+    nome,
+    flag_cena_ristorante_domenica,
+  }))).toEqual([
+    { nome: "Alfa", flag_cena_ristorante_domenica: true },
+    { nome: "Beta", flag_cena_ristorante_domenica: false },
+  ]);
+  const { partecipanti_ids } = await risposta.json() as { partecipanti_ids: number[] };
+  expect(partecipanti_ids).toHaveLength(2);
+  const salvati = await page.evaluate(async (ids) => {
+    const partecipanti = [];
+    for (const id of ids) {
+      const risposta = await fetch(`/__test/partecipanti/${id}`);
+      if (!risposta.ok) throw new Error("Impossibile leggere il partecipante fittizio.");
+      partecipanti.push(await risposta.json());
+    }
+    return partecipanti;
+  }, partecipanti_ids);
+  expect(salvati).toEqual([
+    { nome: "Alfa", flag_cena_ristorante_domenica: true },
+    { nome: "Beta", flag_cena_ristorante_domenica: false },
+  ]);
+});
+
+for (const scelta of [
+  { etichetta: "Al ristorante", valore: true },
+  { etichetta: "Mi organizzo autonomamente", valore: false },
+]) {
+  test(`cena per iscrizione singola: ${scelta.etichetta}`, async ({ page }) => {
+    await page.goto("/iscriviti");
+    await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+    const blocco = page.locator(".partecipante-block").first();
+    await compilaPartecipante(blocco, "Alfa");
+    await blocco.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+    await blocco.getByLabel(scelta.etichetta).check();
+    const risposta = await inviaIscrizione(page, 1);
+    const dati = risposta.request().postDataJSON() as {
+      partecipanti: Array<{ flag_cena_ristorante_domenica: boolean | null }>;
+    };
+    expect(dati.partecipanti[0]?.flag_cena_ristorante_domenica).toBe(scelta.valore);
+  });
+}
+
+for (const evento of ["PreCunFest", "Campo Famiglie"]) {
+  test(`iscrizione a ${evento}`, async ({ page }) => {
+    await page.goto("/iscriviti");
+    await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+    await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa", evento);
+    await inviaIscrizione(page, 1);
+  });
+
+  test(`iscrizione a ${evento} insieme a CunFest`, async ({ page }) => {
+    await page.goto("/iscriviti");
+    await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+    const blocco = page.locator(".partecipante-block").first();
+    await compilaPartecipante(blocco, "Alfa", evento);
+    await blocco.getByLabel("CunFest", { exact: true }).check();
+    await inviaIscrizione(page, 1);
+  });
+}
+
+test("iscrizione al solo pranzo", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+  const blocco = page.locator(".partecipante-block").first();
+  await blocco.locator('[data-field="nome"]').fill("Alfa");
+  await blocco.locator('[data-field="cognome"]').fill("Prova");
+  await blocco.getByLabel("Solo pranzo CUN", { exact: true }).check();
+  await inviaIscrizione(page, 1);
+});
+
+test("aggiunge una persona a un nucleo già iscritto", async ({ page }) => {
+  const email = `prova-${randomUUID()}@example.org`;
+  await page.goto("/iscriviti");
+  await page.locator('[name="referente_email"]').fill(email);
+  await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+  const prima = await inviaIscrizione(page, 1);
+  const famigliaIniziale = await prima.json() as { famiglia_id: number };
+
+  await page.getByLabel("Aggiungi persone a un nucleo già iscritto").check();
+  await page.locator('[name="famiglia_esistente_email"]').fill(email.toUpperCase());
+  await compilaPartecipante(page.locator(".partecipante-block").first(), "Beta");
+  const seconda = await inviaIscrizione(page, 1);
+  const famigliaEstesa = await seconda.json() as { famiglia_id: number };
+  expect(famigliaEstesa.famiglia_id).toBe(famigliaIniziale.famiglia_id);
+});
+
+test("non aggiunge persone a un nucleo inesistente", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.getByLabel("Aggiungi persone a un nucleo già iscritto").check();
+  await page.locator('[name="famiglia_esistente_email"]').fill(`assente-${randomUUID()}@example.org`);
+  await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+  await page.getByRole("button", { name: "Invia iscrizione" }).click();
+  await expect(page.getByRole("alert")).toContainText("Nessun nucleo familiare trovato");
+});
+
+test("email non valida viene segnalata", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.locator('[name="referente_email"]').fill("email-non-valida");
+  await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+  await page.getByRole("button", { name: "Invia iscrizione" }).click();
+  await expect(page.getByRole("alert")).toContainText("indirizzo email valido");
+});

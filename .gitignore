@@ -45,3 +45,10 @@ Thumbs.db
 
 #Other
 pwd_db.txt
+
+# Test browser
+browser-tests/node_modules/
+browser-tests/.browser-cache/
+browser-tests/dist/
+browser-tests/test-results/
+browser-tests/playwright-report/

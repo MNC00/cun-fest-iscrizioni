@@ -32,6 +32,9 @@ document.addEventListener("DOMContentLoaded", function () {
         blocco.querySelectorAll('[data-field="modalita_iscrizione"]').forEach((radio) => {
             radio.name = "modalita-iscrizione-" + partecipanteCounter;
         });
+        blocco.querySelectorAll('[data-field="flag_cena_ristorante_domenica"]').forEach((radio) => {
+            radio.name = "cena-domenica-" + partecipanteCounter;
+        });
 
         const checkModalitaNormale = blocco.querySelector('[data-field="modalita_iscrizione"][value="normale"]');
         const checkModalitaPranzo = blocco.querySelector('[data-field="modalita_iscrizione"][value="pranzo_cun"]');

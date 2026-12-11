@@ -1,0 +1,138 @@
+# Test browser dei percorsi pubblici e operatori
+
+Questi test usano Playwright su un server locale di prova. Coprono iscrizioni
+singole e familiari, eventi, solo pranzo, estensione di un nucleo, validazioni
+del modulo e annullamenti. Nell'area operatori verificano accesso, ricerca,
+filtri e consultazione di pagamenti e report pasti con dati fittizi.
+Le pagine riservate sono verificate anche senza accesso e con dati errati;
+il report dei pasti viene controllato separatamente per evento.
+Non verificano tutte le combinazioni, la sicurezza, il database di produzione
+o la consegna effettiva delle email.
+
+## Prima di eseguire
+
+- Il server `server_isolato.py` usa SQLite in memoria e soli dati inventati,
+  disabilita `.env`, svuota le variabili ereditate e simula l'invio email.
+  Non usa il sito remoto né le sue credenziali.
+- Solo il server di prova espone un percorso locale per rileggere il nome e
+  la scelta della cena dei partecipanti fittizi, così i test controllano anche
+  i dati salvati in memoria. Questo percorso non fa parte dell'app normale.
+- Il server blocca le connessioni non locali e i processi esterni tramite
+  le normali API Python; i test bloccano le richieste browser fuori
+  dall'origine locale. Queste misure non sono una sandbox di sistema e non
+  impediscono ogni possibile accesso da codice nativo.
+- Il foglio Bootstrap esterno è sostituito soltanto da una regola locale
+  minima per nascondere gli elementi: i test non verificano l'aspetto reale
+  del sito né il funzionamento del servizio esterno.
+- Non usare dati, link o ricevute reali. Gli indirizzi `example.org` sono
+  fittizi e non devono ricevere email reali.
+
+La variabile `CUN_TEST_ISOLATO` è una conferma operativa, non verifica
+tecnicamente l'isolamento del database o dei servizi backend.
+
+## Esecuzione
+
+Avviare il server in un terminale PowerShell:
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\browser-tests\server_isolato.py
+```
+
+In un secondo terminale, sostituire `<porta>` con il numero `PORTA_TEST`
+stampato dal server:
+
+```powershell
+$env:PLAYWRIGHT_BROWSERS_PATH = Join-Path (Get-Location) 'browser-tests\.browser-cache'
+$env:CUN_TEST_URL = 'http://127.0.0.1:<porta>'
+$env:CUN_TEST_ISOLATO = 'confermato'
+$env:CUN_TEST_ANNULLAMENTO_TOKEN = 'aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa'
+npm test --prefix .\browser-tests
+```
+
+Il token sopra identifica solo una persona fittizia creata dal server locale.
+Senza token il test di annullamento singolo viene segnalato come saltato; non
+equivale a una verifica riuscita. Gli altri casi di annullamento usano nuclei
+fittizi predisposti dal server. Arrestare e riavviare il server prima di ogni
+esecuzione completa, perché gli annullamenti cambiano i dati in memoria.
+Al termine arrestare il server con Ctrl+C: i dati non vengono conservati.
+La configurazione accetta solo 127.0.0.1.
+
+I retry, gli screenshot, i video e le tracce Playwright sono disabilitati.
+Gli errori possono comunque contenere informazioni dell'ambiente: rivedere
+il risultato prima di condividerlo, senza divulgare token o dati personali.
+
+Per controllare soltanto i tipi senza avviare app o test:
+
+```powershell
+npm run build --prefix .\browser-tests
+```
+
+## Test Python isolati: prezzi, pasti e pagamenti
+
+Per eseguire solo le prove dedicate a questi casi:
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_pasti_pagamenti_recupero.py'
+```
+
+Il runner elimina le variabili ereditate, disabilita `.env`, imposta SQLite
+e blocca rete e processi esterni tramite le API Python. Le nuove fixture devono
+contenere solo dati inventati; il database temporaneo di recupero deve essere
+creato dalla prova stessa. Non usare dati, backup o ricevute reali. Queste
+protezioni non sono una sandbox di sistema e non verificano il sito online,
+le sue allerte o il ripristino dai suoi backup.
+
+Le prove sui prezzi confrontano importi attesi per solo pranzo, soggiorno con
+più eventi, tariffe per fascia e tariffa base, limite di età per lo sconto,
+tetto di spesa e tariffa mancante. I valori sono fittizi.
+Il report pasti è controllato per iscrizioni attive, da calcolare, annullate
+e senza date, per i pasti agli estremi del soggiorno, il filtro per evento
+e i giorni con conteggio zero.
+Per i pagamenti iniziali si controllano importo e stato salvati quando il
+prezzo è ignoto, pari a zero o positivo.
+Una prova richiama la registrazione operatore con una sessione fittizia e
+controlla importo, stato e conservazione del pagamento; controlla anche
+accesso anonimo e identificativo inesistente. Non usa ricevute.
+Per gli errori simulati si verifica che un'interruzione prima del salvataggio
+non lasci dati parziali, che una tariffa mancante lasci l'iscrizione da
+calcolare e compaia nel registro, e che un'email simulata fallita lasci
+l'iscrizione salvata e produca un avviso e un'operazione incerta.
+Una prova interrompe il salvataggio di un pagamento fittizio, chiude la
+connessione e riapre il database temporaneo: verifica che il pagamento
+precedente sia integro e non compaiano modifiche parziali. Non è una prova
+di ripristino da backup né di recupero del database online.
+
+Ultima esecuzione isolata: 13 prove Python riuscite; controllo dei tipi
+riuscito; 35 prove browser riuscite. Le prove non dimostrano l'invio reale
+delle email, un sistema automatico di allerta o il recupero del sito pubblico.
+
+## Prova di traffico locale
+
+Questa prova è separata dai test browser e non viene attivata da `npm test`.
+Non avviare un altro server: il comando prepara e arresta il proprio server
+locale, usa dati inventati e un database SQLite temporaneo con connessioni
+distinte, poi elimina il database temporaneo. Mantiene i blocchi di rete e
+le email simulate descritti sopra.
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\browser-tests\traffico.py --traffico
+```
+
+La prova invia prima 50 richieste per ottenere la pagina del modulo, poi 50
+iscrizioni individuali diverse. Sono richieste HTTP dirette, non 50 browser:
+non caricano immagini o altri file della pagina e non simulano persone che
+compilano il modulo. Ogni richiesta ha un limite di 30 secondi e non viene
+ripetuta automaticamente. Per ogni fase vengono riportati il picco di
+richieste inviate e ancora in attesa di risposta, successi, numero entro
+cinque secondi, tempo del 95% e tempo massimo; i tempi partono dopo
+l'apertura delle connessioni. La prova controlla anche che le 50 iscrizioni
+e i relativi identificativi siano distinti e presenti nel database temporaneo.
+
+Nell'esecuzione locale effettuata: aperture 50/50, tutte entro 0,300 secondi;
+invii 50/50, tutti entro 2,195 secondi (95% entro 1,973 secondi); picco 50
+richieste in entrambe le fasi e 50 iscrizioni distinte salvate. Nessun errore
+registrato. Sono risultati di questa singola prova su questo computer: SQLite,
+rete, email simulate e carico limitato non rappresentano il sito pubblico,
+il suo database o il traffico prolungato.
+
+Strumenti: Playwright Test 1.66.0, TypeScript 7.0.2 e tipi Node.js 24.19.5.
