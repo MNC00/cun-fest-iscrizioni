@@ -23,6 +23,8 @@ Richiede le variabili d'ambiente:
 """
 import logging
 import os
+from hashlib import sha256
+from urllib.parse import quote
 
 import httpx
 
@@ -131,3 +133,57 @@ def elimina_file(path: str) -> None:
         raise StorageServiceError(
             f"Eliminazione fallita: Supabase Storage ha risposto con errore {risposta.status_code} ({risposta.text})"
         )
+
+
+def verifica_storage_edizione() -> str:
+    supabase_url, service_key, bucket = _config()
+    try:
+        risposta = httpx.get(
+            f"{supabase_url}/storage/v1/bucket/{quote(bucket, safe='')}",
+            headers={"Authorization": f"Bearer {service_key}", "apikey": service_key},
+            timeout=30.0,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        raise StorageServiceError("Impossibile verificare il bucket Storage.") from exc
+    if risposta.status_code != 200:
+        raise StorageServiceError("Impossibile verificare il bucket Storage.")
+    try:
+        dati = risposta.json()
+    except ValueError as exc:
+        raise StorageServiceError("Risposta Storage non valida.") from exc
+    if not isinstance(dati, dict) or dati.get("id") != bucket or dati.get("versioning_status") != "DISABLED":
+        raise StorageServiceError(
+            "Versionamento Storage attivo, sospeso o non verificabile: cancellazione bloccata."
+        )
+    return sha256(f"{supabase_url}\n{bucket}".encode("utf-8")).hexdigest()
+
+
+def elimina_file_edizione(path: str, configurazione_attesa: str) -> None:
+    if verifica_storage_edizione() != configurazione_attesa:
+        raise StorageServiceError("La configurazione Storage è cambiata: cancellazione bloccata.")
+    supabase_url, service_key, bucket = _config()
+    if sha256(f"{supabase_url}\n{bucket}".encode("utf-8")).hexdigest() != configurazione_attesa:
+        raise StorageServiceError("La configurazione Storage è cambiata: cancellazione bloccata.")
+    try:
+        risposta = httpx.delete(
+            f"{supabase_url}/storage/v1/object/{quote(bucket, safe='')}/{quote(path, safe='/')}",
+            headers={"Authorization": f"Bearer {service_key}", "apikey": service_key},
+            timeout=30.0,
+            follow_redirects=False,
+        )
+    except httpx.HTTPError as exc:
+        raise StorageServiceError("Esito dell'eliminazione Storage non accertato.") from exc
+
+    try:
+        dati = risposta.json()
+    except ValueError:
+        dati = None
+    if risposta.status_code == 200 and isinstance(dati, dict) and dati.get("message") == "Successfully deleted":
+        return
+    if risposta.status_code == 404 and isinstance(dati, dict):
+        if dati.get("code") == "NoSuchBucket":
+            raise StorageServiceError("Il bucket Storage non è disponibile.")
+        if dati.get("code") == "NoSuchKey":
+            raise StorageServiceError("File non trovato o accesso non consentito: verifica necessaria.")
+    raise StorageServiceError("Esito dell'eliminazione Storage non accertato.")

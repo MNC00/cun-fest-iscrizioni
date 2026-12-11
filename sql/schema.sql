@@ -182,3 +182,24 @@ CREATE TABLE IF NOT EXISTS ricevuta_partecipanti (
 );
 
 CREATE INDEX IF NOT EXISTS ix_ricevuta_partecipanti_partecipante_id ON ricevuta_partecipanti(partecipante_id);
+
+CREATE TABLE IF NOT EXISTS cancellazioni_edizione (
+    id SERIAL PRIMARY KEY,
+    edizione_id INTEGER NOT NULL UNIQUE REFERENCES edizioni(id),
+    stato TEXT NOT NULL DEFAULT 'pronta'
+        CONSTRAINT ck_cancellazioni_edizione_stato CHECK (stato IN ('pronta', 'in_corso', 'bloccata')),
+    configurazione_storage TEXT NOT NULL,
+    impronta_inventario TEXT NOT NULL,
+    esecuzione TEXT,
+    messaggio TEXT
+);
+
+CREATE TABLE IF NOT EXISTS cancellazioni_file (
+    id SERIAL PRIMARY KEY,
+    cancellazione_id INTEGER NOT NULL REFERENCES cancellazioni_edizione(id),
+    ricevuta_id INTEGER NOT NULL REFERENCES ricevute_pagamento(id),
+    percorso TEXT NOT NULL,
+    stato TEXT NOT NULL DEFAULT 'da_eliminare'
+        CONSTRAINT ck_cancellazioni_file_stato CHECK (stato IN ('da_eliminare', 'in_corso', 'incerta', 'eliminato')),
+    CONSTRAINT uq_cancellazioni_file_ricevuta UNIQUE (cancellazione_id, ricevuta_id)
+);

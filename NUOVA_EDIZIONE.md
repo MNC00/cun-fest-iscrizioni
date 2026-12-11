@@ -70,3 +70,47 @@ Eseguire prove solo con dati inventati e dopo aver verificato che database,
 email, Drive e Storage non siano quelli reali. Non usare iscrizioni di prova
 su sistemi reali né cancellarle via SQL come scorciatoia. Una prova locale
 non dimostra la configurazione o il funzionamento dei servizi esterni reali.
+
+## Eliminare un'edizione chiusa
+
+La funzionalità richiede la pubblicazione della nuova versione dell'app e la
+precedente applicazione autorizzata di
+[alter_cancellazione_edizioni.sql](sql/alter_cancellazione_edizioni.sql).
+Lo script aggiunge tabelle per tracciare la procedura; non è il vecchio reset
+annuale e non cancella intenzionalmente dati esistenti. Preparare prima una
+copia di sicurezza e verificarne separatamente il ripristino; eseguire lo
+script reale solo dopo una verifica dello schema e un'autorizzazione
+esplicita. Se l'esito è incerto, non rilanciarlo alla cieca.
+Per interrompere la disponibilità della funzione si può ripristinare la
+versione precedente dell'app, previo controllo di compatibilità con lo
+schema; non eliminare le nuove tabelle se una procedura è in corso.
+Ripristinare l'app non recupera dati o file già cancellati: un eventuale
+recupero richiede copie di sicurezza e una procedura di ripristino verificata
+separatamente, con specifica autorizzazione.
+
+1. Da **Edizioni**, un amministratore attivo sceglie **Elimina edizione** per
+   un'edizione chiusa. L'ID nel riepilogo distingue anche edizioni con lo
+   stesso anno.
+2. Controlla il riepilogo e gli avvisi, quindi digita l'anno e conferma.
+   Iscrizioni, pagamenti, date, tariffe, ricevute e registri attribuibili
+   all'edizione saranno eliminati. Non vengono effettuati rimborsi bancari.
+3. I file delle ricevute registrate sono rimossi da Supabase Storage. L'app
+   procede solo se Storage conferma che il versionamento del bucket è
+   `DISABLED`; se è attivo, sospeso o non verificabile si ferma.
+   Non cambiare la configurazione del bucket durante la procedura: l'app
+   non può impedire modifiche esterne concomitanti.
+4. Google Drive non viene modificato: individua ed elimina autonomamente i
+   file che desideri rimuovere, anche dopo. L'app non conserverà i relativi
+   riferimenti. Backup, esportazioni, messaggi già inviati e registri non
+   attribuibili potrebbero ancora contenere dati e richiedono una verifica
+   separata.
+
+### Se la procedura si ferma
+
+I dati applicativi dell'edizione rimangono nel database, ma eventuali file
+già rimossi non vengono ripristinati automaticamente. La pagina mostra lo
+stato e, per un file incerto, il percorso tecnico da verificare su Storage.
+Non ripetere l'operazione alla cieca: accerta se la cancellazione sia
+avvenuta e che non sia ancora in corso, quindi attesta l'esito nella pagina
+protetta. Solo dopo puoi riprendere esplicitamente digitando nuovamente
+l'anno. Se l'esito non è accertabile, lascia la procedura bloccata.

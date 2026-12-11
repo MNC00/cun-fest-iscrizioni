@@ -24,6 +24,7 @@
                     <a href="/edizioni?bozza={{ edizione.id }}">Modifica bozza</a>
                     {% elif edizione.stato == 'chiusa' %}
                     <a href="/edizioni/{{ edizione.id }}/storico">Consulta storico</a>
+                    <a href="/edizioni/{{ edizione.id }}/cancella">Elimina edizione #{{ edizione.id }}</a>
                     {% endif %}
                 </li>
                 {% else %}

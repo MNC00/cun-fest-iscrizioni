@@ -1,0 +1,82 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', path='/img/logo-cun-blu.png') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', path='/css/style.css') }}">
+</head>
+<body class="bg-light operator-page">
+{% include "_nav.html" %}
+<main class="container pb-4">
+    <div class="card shadow-sm">
+        <div class="card-body">
+            <h2 class="h5">Elimina edizione {{ edizione.anno }} — ID {{ edizione.id }}</h2>
+            <div class="alert alert-danger">
+                L'operazione è irreversibile: elimina iscrizioni, pagamenti, ricevute, date, tariffe
+                e file delle ricevute su Supabase Storage. Non effettua rimborsi bancari.
+            </div>
+            <p>I file su Google Drive non vengono eliminati: dovrai individuarli e gestirli tu.
+               I riferimenti nell'app saranno cancellati. Backup, esportazioni e messaggi inviati
+               richiedono una gestione separata. Registri non attribuibili potrebbero rimanere.</p>
+            <p>Il versionamento del bucket deve risultare disattivato e la configurazione Storage
+               non deve essere modificata durante la procedura.</p>
+            {% if inventario %}
+            <p>Nuclei: {{ inventario.famiglie|length }}; partecipanti: {{ inventario.partecipanti|length }};
+               pagamenti: {{ inventario.pagamenti|length }}; ricevute: {{ inventario.ricevute|length }}.</p>
+            {% endif %}
+            {% if errore %}<div class="alert alert-warning">{{ errore }}</div>{% endif %}
+            {% if procedura %}
+            <div class="alert alert-warning">
+                Stato: {{ procedura.stato }}. File confermati eliminati:
+                {{ file|selectattr('stato', 'equalto', 'eliminato')|list|length }} / {{ file|length }}.
+                {{ procedura.messaggio or '' }}
+                I dati nel database rimangono finché la procedura non è completata;
+                i file già eliminati non sono ripristinati automaticamente.
+            </div>
+            {% for elemento in file_incerti %}
+            <div class="card mb-3"><div class="card-body">
+                <p>Verifica il file su Storage: <code>{{ elemento.percorso }}</code>.</p>
+                <form method="post" action="/edizioni/{{ edizione.id }}/cancella/risolvi">
+                    <input type="hidden" name="token" value="{{ token_edizioni }}">
+                    <input type="hidden" name="file_id" value="{{ elemento.id }}">
+                    <label for="esito-{{ elemento.id }}">Esito accertato</label>
+                    <select class="form-select mb-2" id="esito-{{ elemento.id }}" name="esito" required>
+                        <option value="">Seleziona</option>
+                        <option value="avvenuto">File eliminato</option>
+                        <option value="non_avvenuto">File non eliminato</option>
+                    </select>
+                    <label><input type="checkbox" name="attestazione" value="confermo" required>
+                        Ho verificato l'esito e che l'operazione non sia ancora in corso.</label>
+                    <button class="btn btn-warning" type="submit">Registra verifica</button>
+                </form>
+            </div></div>
+            {% endfor %}
+            {% if procedura.stato == 'in_corso' and not file_incerti %}
+            <form method="post" action="/edizioni/{{ edizione.id }}/cancella/risolvi" class="mb-3">
+                <input type="hidden" name="token" value="{{ token_edizioni }}">
+                <input type="hidden" name="esito" value="interrotta">
+                <label><input type="checkbox" name="attestazione" value="confermo" required>
+                    Ho accertato che la procedura non sia più in corso.</label>
+                <button class="btn btn-warning" type="submit">Sblocca procedura interrotta</button>
+            </form>
+            {% endif %}
+            {% endif %}
+            {% if inventario and not errore and (not procedura or (procedura.stato != 'in_corso' and not file_incerti)) %}
+            <form method="post" action="/edizioni/{{ edizione.id }}/cancella">
+                <input type="hidden" name="token" value="{{ token_edizioni }}">
+                <label for="anno" class="form-label">Digita l'anno {{ edizione.anno }} per confermare</label>
+                <input id="anno" name="anno" type="text" inputmode="numeric" class="form-control mb-2" required>
+                <button class="btn btn-danger" type="submit">
+                    {% if procedura %}Riprendi eliminazione{% else %}Elimina definitivamente{% endif %}
+                </button>
+            </form>
+            {% endif %}
+            <a class="btn btn-link mt-3" href="/edizioni">Torna alle edizioni</a>
+        </div>
+    </div>
+</main>
+</body>
+</html>

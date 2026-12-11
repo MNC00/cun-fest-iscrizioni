@@ -33,6 +33,14 @@ from app.calcolo import (
 )
 from app.database import get_db
 from app.drive_service import DriveServiceError, carica_ricevuta_drive, normalizza_id_cartella
+from app.eliminazione_edizioni import (
+    CancellazioneNonDisponibileError,
+    InventarioNonValidoError,
+    esegui_cancellazione,
+    inventario_edizione,
+    prepara_cancellazione,
+    risolvi_cancellazione,
+)
 from app.email_service import (
     EmailServiceError,
     formatta_data_italiana,
@@ -46,6 +54,8 @@ from app.email_service import (
 from app.models import (
     STATI_ISCRIZIONE,
     STATO_DA_CALCOLARE,
+    CancellazioneEdizione,
+    CancellazioneFile,
     Edizione,
     Famiglia,
     ImpostazioneApp,
@@ -2126,6 +2136,97 @@ def edizioni_storico(edizione_id: int, request: Request, db: Session = Depends(g
         name="storico_edizione.html",
         context={"title": "Storico edizione", "username": username, "edizione": edizione, "iscrizioni": iscrizioni},
     )
+
+
+def _pagina_cancellazione(
+    request: Request, db: Session, username: str, edizione_id: int, errore: str | None = None,
+    status_code: int = 200,
+):
+    edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
+    inventario = None
+    try:
+        inventario = inventario_edizione(db, edizione_id)
+    except InventarioNonValidoError as exc:
+        errore = str(exc)
+    procedura = db.query(CancellazioneEdizione).filter_by(edizione_id=edizione_id).one_or_none()
+    file = (
+        db.query(CancellazioneFile).filter_by(cancellazione_id=procedura.id).order_by(CancellazioneFile.id).all()
+        if procedura else []
+    )
+    return templates.TemplateResponse(
+        request=request,
+        name="cancellazione_edizione.html",
+        status_code=status_code,
+        context={
+            "title": "Eliminazione edizione",
+            "username": username,
+            "edizione": edizione,
+            "inventario": inventario,
+            "procedura": procedura,
+            "file": file,
+            "file_incerti": [r for r in file if r.stato in ("in_corso", "incerta")],
+            "errore": errore,
+            "token_edizioni": crea_token_edizioni(username),
+        },
+    )
+
+
+@app.get("/edizioni/{edizione_id}/cancella")
+def edizioni_cancellazione_pagina(edizione_id: int, request: Request, db: Session = Depends(get_db)):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    return _pagina_cancellazione(request, db, username, edizione_id)
+
+
+@app.post("/edizioni/{edizione_id}/cancella")
+def edizioni_cancella(
+    edizione_id: int, request: Request, anno: str = Form(...), token: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
+    if anno != str(edizione.anno):
+        raise HTTPException(status_code=422, detail="L'anno inserito non corrisponde all'edizione.")
+    try:
+        if not db.query(CancellazioneEdizione.id).filter_by(edizione_id=edizione_id).first():
+            prepara_cancellazione(db, edizione_id, username)
+        completata = esegui_cancellazione(db, edizione_id, username)
+    except (CancellazioneNonDisponibileError, InventarioNonValidoError, StorageServiceError) as exc:
+        db.rollback()
+        return _pagina_cancellazione(request, db, username, edizione_id, errore=str(exc), status_code=409)
+    if not completata:
+        return RedirectResponse(url=f"/edizioni/{edizione_id}/cancella", status_code=303)
+    return templates.TemplateResponse(
+        request=request,
+        name="cancellazione_edizione_completata.html",
+        context={"title": "Edizione eliminata", "username": username},
+    )
+
+
+@app.post("/edizioni/{edizione_id}/cancella/risolvi")
+def edizioni_cancellazione_risolvi(
+    edizione_id: int, request: Request, token: str = Form(...), esito: str = Form(...),
+    attestazione: str | None = Form(None), file_id: int | None = Form(None),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(token, username)
+    try:
+        risolvi_cancellazione(db, edizione_id, username, file_id, esito, attestazione)
+    except CancellazioneNonDisponibileError as exc:
+        db.rollback()
+        return _pagina_cancellazione(request, db, username, edizione_id, errore=str(exc), status_code=409)
+    return RedirectResponse(url=f"/edizioni/{edizione_id}/cancella", status_code=303)
 
 
 @app.post("/edizioni/{edizione_id}/periodi/{tipo_evento}")

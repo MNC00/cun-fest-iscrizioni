@@ -94,7 +94,7 @@ Il sistema MUST riservare la consultazione e la risoluzione delle operazioni blo
 
 ### Requirement: Consultazione protetta dello storico
 
-Il sistema MUST consentire solo agli amministratori la consultazione in sola lettura delle iscrizioni e dei dati di pagamento per ciascuna edizione chiusa.
+Il sistema MUST consentire solo agli amministratori la consultazione in sola lettura delle iscrizioni e dei dati di pagamento per ciascuna edizione chiusa. La cancellazione integrale esplicita di un'edizione chiusa è un'operazione amministrativa distinta, soggetta ai requisiti di `eliminazione-edizioni`, e non consente la modifica dei singoli dati storici.
 
 #### Scenario: Consultazione amministratore
 
@@ -108,8 +108,13 @@ Il sistema MUST consentire solo agli amministratori la consultazione in sola let
 
 #### Scenario: Tentativo di modifica
 
-- **WHEN** viene inviata direttamente una richiesta per modificare dati di un'edizione chiusa
+- **WHEN** viene inviata direttamente una richiesta per modificare singoli dati di un'edizione chiusa
 - **THEN** il sistema rifiuta la modifica e conserva i dati già presenti
+
+#### Scenario: Cancellazione integrale esplicita
+
+- **WHEN** un amministratore attivo richiede la cancellazione integrale di un'edizione chiusa
+- **THEN** il sistema applica la procedura protetta di `eliminazione-edizioni`, distinta dalla consultazione storica
 
 ### Requirement: Riservatezza delle ricevute nello storico
 

@@ -275,3 +275,40 @@ class RicevutaPartecipante(Base):
     ricevuta = relationship("RicevutaPagamento", back_populates="partecipanti_coperti")
     partecipante = relationship("Partecipante", backref="ricevute_associate")
 
+
+class CancellazioneEdizione(Base):
+    __tablename__ = "cancellazioni_edizione"
+
+    id = Column(Integer, primary_key=True)
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False, unique=True)
+    stato = Column(String, nullable=False, default="pronta", server_default="pronta")
+    configurazione_storage = Column(String, nullable=False)
+    impronta_inventario = Column(String, nullable=False)
+    esecuzione = Column(String)
+    messaggio = Column(String)
+
+    __table_args__ = (
+        CheckConstraint(
+            "stato IN ('pronta', 'in_corso', 'bloccata')",
+            name="ck_cancellazioni_edizione_stato",
+        ),
+    )
+
+
+class CancellazioneFile(Base):
+    __tablename__ = "cancellazioni_file"
+
+    id = Column(Integer, primary_key=True)
+    cancellazione_id = Column(Integer, ForeignKey("cancellazioni_edizione.id"), nullable=False)
+    ricevuta_id = Column(Integer, ForeignKey("ricevute_pagamento.id"), nullable=False)
+    percorso = Column(String, nullable=False)
+    stato = Column(String, nullable=False, default="da_eliminare", server_default="da_eliminare")
+
+    __table_args__ = (
+        UniqueConstraint("cancellazione_id", "ricevuta_id", name="uq_cancellazioni_file_ricevuta"),
+        CheckConstraint(
+            "stato IN ('da_eliminare', 'in_corso', 'incerta', 'eliminato')",
+            name="ck_cancellazioni_file_stato",
+        ),
+    )
+
