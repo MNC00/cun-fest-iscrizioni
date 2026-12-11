@@ -115,8 +115,8 @@ Ogni azione rilevante viene tracciata in `log_eventi`.
 La pagina in `accoglienza/` è progettata per essere pubblicata separatamente
 come Render Static Site. Quando viene aperta tenta subito di contattare
 `/stato-avvio`, anche fuori dalla fascia dei ping; se riconosce l'app, apre
-la homepage. Dopo 120 secondi offre **Riprova** e un collegamento diretto,
-disponibile anche senza JavaScript. I link esistenti all'app non cambiano.
+la homepage. Dopo 120 secondi offre **Riprova**. Senza JavaScript la pagina
+invita ad attivarlo per proseguire. I link esistenti all'app non cambiano.
 
 Lo stato è un piccolo JSON senza dati personali e non legge il database:
 indica che l'app ha risposto, **non** che Supabase o le iscrizioni funzionino.
@@ -129,7 +129,7 @@ sulla rotta di stato. CORS non è un'autenticazione.
 La preparazione del sito richiede Python e la variabile `CUN_FEST_URL` con
 l'indirizzo HTTPS base pubblico dell'app, senza credenziali, percorso o
 parametri. Il comando `python -m scripts.prepara_accoglienza` genera i file
-in `dist/accoglienza`, inserendo l'indirizzo anche nel link senza JavaScript;
+in `dist/accoglienza`, inserendo l'indirizzo usato dal reindirizzamento;
 una configurazione assente o non valida interrompe la preparazione. Il
 comando non pubblica né contatta servizi. Verificare che l'ambiente di build
 del sito statico disponga di Python prima di configurarlo.

@@ -17,7 +17,7 @@ function ambiente(rispondi) {
     const ascoltatori = {};
     const bottone = { hidden: true, addEventListener: (nome, callback) => { ascoltatori[nome] = callback; } };
     const elementi = {
-        "link-app": { href: "https://app.esempio.invalid/" },
+        "accoglienza": { dataset: { urlApp: "https://app.esempio.invalid/" } },
         "stato": { textContent: "" },
         "riprova": bottone,
     };
@@ -100,6 +100,7 @@ test("dopo 120 secondi interrompe la richiesta, ignora risposte tardive e permet
     await a.avanza(120000);
     assert.equal(a.richieste[0].opzioni.signal.aborted, true);
     assert.equal(a.elementi.riprova.hidden, false);
+    assert.equal(a.elementi.stato.textContent, "Il sito non è ancora pronto. Puoi riprovare.");
     completa(risposta({ servizio: "cun-fest-iscrizioni", stato: "pronto" }));
     await a.svuota();
     assert.deepEqual(a.aperture, []);

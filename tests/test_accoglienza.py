@@ -11,14 +11,17 @@ from scripts.prepara_accoglienza import prepara
 class Pagina(HTMLParser):
     def __init__(self):
         super().__init__()
-        self.link = None
+        self.url_app = None
+        self.link_diretto = False
         self.noscript = False
         self.favicon = None
 
     def handle_starttag(self, tag, attrs):
         attributi = dict(attrs)
+        if tag == "main" and attributi.get("id") == "accoglienza":
+            self.url_app = attributi.get("data-url-app")
         if tag == "a" and attributi.get("id") == "link-app":
-            self.link = attributi.get("href")
+            self.link_diretto = True
         if tag == "link" and attributi.get("rel") == "icon":
             self.favicon = attributi.get("href")
         if tag == "noscript":
@@ -26,13 +29,14 @@ class Pagina(HTMLParser):
 
 
 class AccoglienzaTests(unittest.TestCase):
-    def test_pagina_preparata_con_link_diretto_e_risorse_locali(self):
+    def test_pagina_preparata_senza_link_diretto_e_con_risorse_locali(self):
         with tempfile.TemporaryDirectory() as cartella:
             destinazione = Path(cartella) / "sito"
             prepara("https://app.esempio.invalid/", destinazione)
             pagina = Pagina()
             pagina.feed((destinazione / "index.html").read_text(encoding="utf-8"))
-            self.assertEqual(pagina.link, "https://app.esempio.invalid/")
+            self.assertEqual(pagina.url_app, "https://app.esempio.invalid/")
+            self.assertFalse(pagina.link_diretto)
             self.assertTrue(pagina.noscript)
             self.assertEqual(pagina.favicon, "logo-cun-blu.png")
             for nome in ("stile.css", "avvio.js", "logo-cun-blu.png", "logo-pgstimm.jpg"):

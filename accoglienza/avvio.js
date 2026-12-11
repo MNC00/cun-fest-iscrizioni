@@ -1,7 +1,7 @@
 "use strict";
 
 (() => {
-    const link = document.getElementById("link-app");
+    const urlApp = document.getElementById("accoglienza").dataset.urlApp;
     const stato = document.getElementById("stato");
     const riprova = document.getElementById("riprova");
     const limite = 120000;
@@ -18,7 +18,7 @@
         clearTimeout(c.scadenza);
         clearTimeout(c.prossimo);
         c.controller.abort();
-        stato.textContent = "Il sito non è ancora pronto. Puoi riprovare o aprirlo direttamente.";
+        stato.textContent = "Il sito non è ancora pronto. Puoi riprovare.";
         riprova.hidden = false;
     }
 
@@ -29,7 +29,7 @@
             return;
         }
         try {
-            const risposta = await fetch(new URL("/stato-avvio", link.href), {
+            const risposta = await fetch(new URL("/stato-avvio", urlApp), {
                 method: "GET",
                 mode: "cors",
                 credentials: "omit",
@@ -47,7 +47,7 @@
                 if (dati && dati.servizio === "cun-fest-iscrizioni" && dati.stato === "pronto") {
                     c.finito = true;
                     clearTimeout(c.scadenza);
-                    window.location.assign(link.href);
+                    window.location.assign(urlApp);
                     return;
                 }
             }
