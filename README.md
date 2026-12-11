@@ -104,6 +104,10 @@ Supabase resta lo storage privato usato dall'app. Se la copia Drive fallisce, il
 - **Ricevute di pagamento** (`/ricevute/{token}`, pubblica): le famiglie caricano le ricevute dei bonifici (uno o più file per un unico bonifico dell'intero nucleo, oppure ricevute separate per bonifici parziali); il link è incluso nelle email di conferma/aggiornamento prezzo. I file sono salvati su Supabase Storage privato e copiati nella cartella Drive configurata. Gli operatori vedono note, stato copia e verifica da `/pagamenti`; la verifica dell'importo resta manuale.
 - **Configurazione** (`/configurazione`, solo operatori amministratori — flag `Operatore.is_admin`): gestione di date evento, tariffe e account operatore da interfaccia web.
 
+Per le iscrizioni normali ogni evento selezionato deve avere un periodo completo e valido. Arrivo e partenza devono rientrare nell'intervallo continuo dal primo all'ultimo giorno degli eventi scelti; la partenza non può precedere l'arrivo. Per «Solo pranzo CUN» è necessaria la data iniziale: se manca soltanto la fine, viene usata la data iniziale per entrambe. Il server controlla queste regole anche nelle modifiche operatore e rifiuta l'invio se non può verificarle. Le iscrizioni già salvate non vengono modificate automaticamente.
+
+I moduli usano il calendario nativo del dispositivo: la visualizzazione dei giorni non selezionabili può variare. Se un periodo non è disponibile o una data scelta non è più valida, il modulo lo segnala; una data già inserita rimane visibile per poterla correggere.
+
 Ogni azione rilevante viene tracciata in `log_eventi`.
 
 ## Accoglienza durante l'avvio di Render

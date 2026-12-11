@@ -29,6 +29,9 @@ document.addEventListener("DOMContentLoaded", function () {
         blocco.querySelectorAll("label[for]").forEach((label) => {
             label.setAttribute("for", label.getAttribute("for") + "-" + partecipanteCounter);
         });
+        blocco.querySelectorAll('[data-field="modalita_iscrizione"]').forEach((radio) => {
+            radio.name = "modalita-iscrizione-" + partecipanteCounter;
+        });
 
         const checkModalitaNormale = blocco.querySelector('[data-field="modalita_iscrizione"][value="normale"]');
         const checkModalitaPranzo = blocco.querySelector('[data-field="modalita_iscrizione"][value="pranzo_cun"]');
@@ -46,45 +49,23 @@ document.addEventListener("DOMContentLoaded", function () {
         const inputDataPartenza = blocco.querySelector('[data-field="data_partenza"]');
         const notaDateEvento = blocco.querySelector(".nota-date-evento");
 
-        function formattaDataIt(isoDate) {
-            const [anno, mese, giorno] = isoDate.split("-");
-            return `${giorno}/${mese}/${anno}`;
-        }
-
-        function aggiornaVincoliData() {
-            if (!window.PERIODI_EVENTI) return;
-            const componenti = [];
-            if (checkPrecun && checkPrecun.checked) componenti.push("precun");
-            if (checkCampoFamiglie && checkCampoFamiglie.checked) componenti.push("campo_famiglie");
-            if (checkCunFest && checkCunFest.checked) componenti.push("cun_fest");
-
-            let dataMin = null;
-            let dataMax = null;
-            componenti.forEach((tipo) => {
-                const periodo = window.PERIODI_EVENTI[tipo];
-                if (!periodo) return;
-                if (periodo.min && (!dataMin || periodo.min < dataMin)) dataMin = periodo.min;
-                if (periodo.max && (!dataMax || periodo.max > dataMax)) dataMax = periodo.max;
-            });
-
-            inputDataArrivo.min = dataMin || "";
-            inputDataPartenza.min = dataMin || "";
-            inputDataArrivo.max = dataMax || "";
-            inputDataPartenza.max = dataMax || "";
-
-            if (notaDateEvento) {
-                if (dataMin && dataMax) {
-                    notaDateEvento.textContent =
-                        "Per gli eventi selezionati puoi inserire solo date comprese tra il " +
-                        formattaDataIt(dataMin) + " e il " + formattaDataIt(dataMax) + ".";
-                } else if (componenti.length > 0) {
-                    notaDateEvento.textContent = "";
-                } else {
-                    notaDateEvento.textContent = "Seleziona almeno un evento per vedere le date consentite.";
-                }
-            }
-        }
-
+        inputDataArrivo.setAttribute("aria-describedby", notaDateEvento.id);
+        inputDataPartenza.setAttribute("aria-describedby", notaDateEvento.id);
+        const controlloDate = window.creaControlloDate({
+            arrivo: inputDataArrivo,
+            partenza: inputDataPartenza,
+            nota: notaDateEvento,
+            periodi: window.PERIODI_EVENTI,
+            eventi: () => {
+                const componenti = [];
+                if (checkPrecun && checkPrecun.checked) componenti.push("precun");
+                if (checkCampoFamiglie && checkCampoFamiglie.checked) componenti.push("campo_famiglie");
+                if (checkCunFest && checkCunFest.checked) componenti.push("cun_fest");
+                return componenti;
+            },
+        });
+        const aggiornaVincoliData = controlloDate.aggiorna;
+        blocco.validaDate = () => checkModalitaPranzo.checked || controlloDate.valida();
 
         // PreCunFest e Campo Famiglie sono mutuamente esclusivi (si svolgono in contemporanea)
         if (checkPrecun && checkCampoFamiglie) {
@@ -336,6 +317,12 @@ document.addEventListener("DOMContentLoaded", function () {
 
         if (partecipanti.length === 0) {
             mostraAlert("warning", "Aggiungi almeno un partecipante prima di inviare l'iscrizione.");
+            return;
+        }
+
+        const blocchi = container.querySelectorAll(".partecipante-block");
+        if (![...blocchi].every((blocco) => blocco.validaDate())) {
+            mostraAlert("warning", "Controlla le date e i periodi degli eventi selezionati.");
             return;
         }
 

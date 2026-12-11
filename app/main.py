@@ -127,6 +127,48 @@ def _periodi_evento_dict(db: Session) -> dict:
     }
 
 
+def _valida_date_eventi(
+    db: Session,
+    componenti: list[str],
+    data_arrivo: date | None,
+    data_partenza: date | None,
+    solo_pranzo: bool = False,
+) -> tuple[date, date]:
+    if solo_pranzo:
+        inizio, fine = ottieni_periodo_evento(db, ["pranzo_cun"])
+        if not inizio or (fine and fine < inizio):
+            raise ValueError("Il periodo di Solo pranzo CUN non è disponibile. Contatta gli organizzatori.")
+        return inizio, fine or inizio
+
+    if not componenti:
+        raise ValueError("Seleziona almeno un evento.")
+
+    periodi = []
+    for componente in componenti:
+        inizio, fine = ottieni_periodo_evento(db, [componente])
+        if not inizio or not fine or fine < inizio:
+            raise ValueError(
+                f"Il periodo di {TIPI_EVENTO_LABELS[componente]} non è disponibile. "
+                "Contatta gli organizzatori."
+            )
+        periodi.append((inizio, fine))
+
+    if not data_arrivo or not data_partenza:
+        raise ValueError("Data di arrivo e di partenza sono obbligatorie.")
+    if data_partenza < data_arrivo:
+        raise ValueError("La data di partenza non può precedere la data di arrivo.")
+
+    data_min = min(inizio for inizio, _ in periodi)
+    data_max = max(fine for _, fine in periodi)
+    for etichetta, valore in (("arrivo", data_arrivo), ("partenza", data_partenza)):
+        if not data_min <= valore <= data_max:
+            raise ValueError(
+                f"Data di {etichetta} fuori dal periodo degli eventi "
+                f"({data_min.strftime('%d/%m/%Y')} - {data_max.strftime('%d/%m/%Y')})."
+            )
+    return data_arrivo, data_partenza
+
+
 def _richiedi_operatore_admin(request: Request) -> tuple[str | None, RedirectResponse | None]:
     """Verifica che l'operatore sia loggato e amministratore.
 
@@ -241,12 +283,8 @@ def test_db_models(db: Session = Depends(get_db)):
 @app.post("/iscriviti")
 def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db)):
     try:
+        date_convalidate = []
         for p in payload.partecipanti:
-            if p.flag_solo_pranzo_cun:
-                # Le date sono fisse e vengono impostate automaticamente al
-                # momento del calcolo del prezzo: nessuna validazione qui.
-                continue
-
             componenti = [
                 evento
                 for evento, attivo in (
@@ -256,18 +294,14 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
                 )
                 if attivo
             ]
-            data_min, data_max = ottieni_periodo_evento(db, componenti)
-            if data_min and data_max:
-                for etichetta, valore in (("arrivo", p.data_arrivo), ("partenza", p.data_partenza)):
-                    if valore and (valore < data_min or valore > data_max):
-                        raise HTTPException(
-                            status_code=400,
-                            detail=(
-                                f"La data di {etichetta} di {p.nome} {p.cognome} "
-                                f"({valore.strftime('%d/%m/%Y')}) è fuori dal periodo dell'evento "
-                                f"({data_min.strftime('%d/%m/%Y')} - {data_max.strftime('%d/%m/%Y')})."
-                            ),
-                        )
+            try:
+                date_convalidate.append(
+                    _valida_date_eventi(
+                        db, componenti, p.data_arrivo, p.data_partenza, p.flag_solo_pranzo_cun
+                    )
+                )
+            except ValueError as exc:
+                raise HTTPException(status_code=400, detail=f"{p.nome} {p.cognome}: {exc}") from exc
 
         if payload.famiglia_esistente_email:
             famiglia = (
@@ -294,7 +328,7 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
 
         partecipanti_ids = []
         partecipanti_creati = []
-        for p in payload.partecipanti:
+        for p, (data_arrivo, data_partenza) in zip(payload.partecipanti, date_convalidate):
             partecipante = Partecipante(
                 famiglia_id=famiglia.id,
                 nome=p.nome,
@@ -302,8 +336,8 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
                 data_nascita=p.data_nascita,
                 luogo_nascita=p.luogo_nascita,
                 zona_provenienza=p.zona_provenienza,
-                data_arrivo=p.data_arrivo,
-                data_partenza=p.data_partenza,
+                data_arrivo=data_arrivo,
+                data_partenza=data_partenza,
                 pasto_arrivo=p.pasto_arrivo,
                 pasto_partenza=p.pasto_partenza,
                 flag_solo_pranzo_cun=p.flag_solo_pranzo_cun,
@@ -674,36 +708,24 @@ def modifica_iscrizione_submit(
             status_code=303,
         )
 
-    if not e_solo_pranzo_cun:
-        if not data_arrivo or not data_partenza:
-            return RedirectResponse(
-                url=(
-                    f"/modifica-iscrizione/{partecipante_id}?errore="
-                    "Data di arrivo e di partenza sono obbligatorie."
-                ),
-                status_code=303,
-            )
-        componenti = [
-            evento
-            for evento, attivo in (
-                ("precun", e_precun),
-                ("campo_famiglie", e_campo_famiglie),
-                ("cun_fest", e_cun_fest),
-            )
-            if attivo
-        ]
-        data_min, data_max = ottieni_periodo_evento(db, componenti)
-        if data_min and data_max:
-            for etichetta, valore in (("arrivo", data_arrivo), ("partenza", data_partenza)):
-                if valore < data_min or valore > data_max:
-                    return RedirectResponse(
-                        url=(
-                            f"/modifica-iscrizione/{partecipante_id}?errore="
-                            f"Data di {etichetta} fuori dal periodo dell'evento "
-                            f"({data_min.strftime('%d/%m/%Y')} - {data_max.strftime('%d/%m/%Y')})."
-                        ),
-                        status_code=303,
-                    )
+    componenti = [
+        evento
+        for evento, attivo in (
+            ("precun", e_precun),
+            ("campo_famiglie", e_campo_famiglie),
+            ("cun_fest", e_cun_fest),
+        )
+        if attivo
+    ]
+    try:
+        data_arrivo, data_partenza = _valida_date_eventi(
+            db, componenti, data_arrivo, data_partenza, e_solo_pranzo_cun
+        )
+    except ValueError as exc:
+        return RedirectResponse(
+            url=f"/modifica-iscrizione/{partecipante_id}?{urlencode({'errore': str(exc)})}",
+            status_code=303,
+        )
 
     valori_precedenti = {
         "data_arrivo": partecipante.data_arrivo.isoformat() if partecipante.data_arrivo else None,
@@ -724,10 +746,8 @@ def modifica_iscrizione_submit(
     partecipante.flag_cun_fest = e_cun_fest
 
     if e_solo_pranzo_cun:
-        # Le date vengono impostate automaticamente dal calcolo del prezzo
-        # in base a periodi_evento; qui azzeriamo eventuali date residue.
-        partecipante.data_arrivo = None
-        partecipante.data_partenza = None
+        partecipante.data_arrivo = data_arrivo
+        partecipante.data_partenza = data_partenza
         partecipante.pasto_arrivo = None
         partecipante.pasto_partenza = None
         partecipante.flag_bosco_domenica = False
