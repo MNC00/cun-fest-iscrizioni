@@ -9,6 +9,7 @@ python-jose[cryptography]
 httpx
 jinja2
 python-multipart
+openpyxl
 email-validator
 itsdangerous
 tzdata; sys_platform == "win32"

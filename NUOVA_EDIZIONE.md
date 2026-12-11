@@ -66,6 +66,28 @@ sono separati dalle altre edizioni. Ricevute e collegamenti ai file non sono
 mostrati nello storico; i riferimenti esistenti non vengono cancellati
 automaticamente.
 
+### Ricerca ed elenco dei pernottanti
+
+Nella dashboard si possono combinare ricerca per partecipante o referente,
+evento, stato, pagamento, provenienza, date ed età all'arrivo. Premere
+**Applica filtri** per aggiornare risultati e conteggi; l'ordinamento si può
+scegliere anche nei filtri. Lo storico dispone degli stessi strumenti ed è
+riservato agli amministratori attivi.
+
+La sezione **Elenco pernottanti per Vito** consente di scaricare un Excel
+completo dell'edizione oppure limitato ai risultati dei filtri applicati.
+Contiene solo nome, cognome, data e luogo di nascita dei partecipanti non
+annullati la cui partenza è successiva all'arrivo. Le date non dimostrano
+dove la persona dorma effettivamente: gestire eventuali eccezioni offline.
+Sono indicati separatamente i casi esclusi con date mancanti o incoerenti e
+quelli inclusi con dati di nascita mancanti, da verificare manualmente.
+
+Il file è soltanto un supporto parziale, non una comunicazione alle autorità
+né una garanzia che i dati bastino per gli adempimenti della struttura.
+Contiene dati personali: proteggerlo e condividerlo solo con destinatari
+autorizzati. La generazione non crea un file persistente sul server, ma il
+download resta sul dispositivo dell'operatore.
+
 Eseguire prove solo con dati inventati e dopo aver verificato che database,
 email, Drive e Storage non siano quelli reali. Non usare iscrizioni di prova
 su sistemi reali né cancellarle via SQL come scorciatoia. Una prova locale

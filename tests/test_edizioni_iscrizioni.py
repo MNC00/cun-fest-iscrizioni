@@ -7,7 +7,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from app import main
-from app.models import Edizione, Famiglia, OperazioneEdizione, Partecipante, PeriodoEvento
+from app.models import Edizione, Famiglia, OperazioneEdizione, Pagamento, Partecipante, PeriodoEvento
 from app.schemas import IscrizioneFamigliaRequest
 
 
@@ -19,7 +19,7 @@ class IscrizioniEdizioniTests(unittest.TestCase):
         def abilita_vincoli(connessione, _):
             connessione.execute("PRAGMA foreign_keys=ON")
 
-        for modello in (Edizione, Famiglia, OperazioneEdizione, Partecipante, PeriodoEvento):
+        for modello in (Edizione, Famiglia, OperazioneEdizione, Partecipante, Pagamento, PeriodoEvento):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.engine.dispose)

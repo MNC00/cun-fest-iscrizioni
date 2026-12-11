@@ -1,3 +1,4 @@
+from dataclasses import asdict
 from datetime import date, datetime, timedelta
 import logging
 import math
@@ -41,6 +42,7 @@ from app.eliminazione_edizioni import (
     prepara_cancellazione,
     risolvi_cancellazione,
 )
+from app.export_pernottanti import genera_excel, seleziona_pernottanti
 from app.email_service import (
     EmailServiceError,
     formatta_data_italiana,
@@ -71,6 +73,13 @@ from app.models import (
 )
 from app.operazioni_edizione import EdizioneNonAttivaError, registra_operazione
 from app.pagamenti import sincronizza_pagamento
+from app.ricerca_partecipanti import (
+    FiltriNonValidi,
+    FiltriRicerca,
+    STATI_PAGAMENTO,
+    conta_risultati,
+    ricerca_partecipanti,
+)
 from app.schemas import IscrizioneFamigliaRequest
 from app.storage_service import StorageServiceError, carica_file, elimina_file, scarica_file
 
@@ -500,75 +509,99 @@ def logout():
     return response
 
 
+def _filtri_da_dati(dati, stato_default: str = "attivi") -> FiltriRicerca:
+    parametri = {}
+    for nome, valore in dati.items():
+        if not isinstance(valore, str):
+            raise HTTPException(status_code=422, detail="Parametri di ricerca non validi.")
+        parametri[nome] = valore
+    ordinamento = parametri.pop("ordinamento", "")
+    if ordinamento:
+        parti = ordinamento.split(":")
+        if len(parti) != 2:
+            raise HTTPException(status_code=422, detail="Ordinamento non valido.")
+        parametri["ordina"], parametri["direzione"] = parti
+    try:
+        return FiltriRicerca.da_parametri(parametri, stato_default=stato_default)
+    except FiltriNonValidi as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+
+
+def _pagina_ricerca(
+    request: Request, db: Session, username: str, edizione: Edizione | None,
+    filtri: FiltriRicerca, storico: bool, msg: str | None = None,
+):
+    risultati = ricerca_partecipanti(db, edizione.id, filtri) if edizione else []
+    selezione_filtrata = seleziona_pernottanti(risultati)
+    selezione_completa = seleziona_pernottanti(
+        ricerca_partecipanti(db, edizione.id, FiltriRicerca(stato="tutti")) if edizione else []
+    )
+    totale, nuclei, singoli = conta_risultati(risultati)
+    famiglie = list({r.partecipante.famiglia_id: r.partecipante.famiglia for r in risultati}.values())
+    return templates.TemplateResponse(
+        request=request,
+        name="storico_edizione.html" if storico else "dashboard.html",
+        context={
+            "title": "Storico edizione" if storico else "Dashboard operatori",
+            "username": username, "edizione": edizione, "storico": storico,
+            "risultati": risultati, "famiglie": famiglie, "filtri": filtri,
+            "stati_pagamento": STATI_PAGAMENTO, "msg": msg,
+            "totale_partecipanti": totale, "nuclei_familiari": nuclei,
+            "iscritti_singoli": singoli,
+            "selezione_filtrata": selezione_filtrata, "selezione_completa": selezione_completa,
+            "parametri_ricerca": asdict(filtri),
+        },
+    )
+
+
 @app.get("/dashboard")
 def dashboard(
-    request: Request,
-    msg: str | None = None,
-    evento: str = "tutti",
-    stato: str = "attivi",
-    db: Session = Depends(get_db),
+    request: Request, msg: str | None = None, evento: str = "tutti",
+    stato: str = "attivi", db: Session = Depends(get_db),
 ):
     username = get_current_operatore_username(request)
     if not username:
         return RedirectResponse(url="/login", status_code=303)
+    filtri = _filtri_da_dati({"evento": evento, "stato": stato})
+    edizione = db.query(Edizione).filter_by(stato="attiva").one_or_none()
+    return _pagina_ricerca(request, db, username, edizione, filtri, False, msg)
 
-    famiglie = (
-        db.query(Famiglia)
-        .options(joinedload(Famiglia.partecipanti))
-        .filter(Famiglia.edizione.has(Edizione.stato == "attiva"))
-        .order_by(Famiglia.id)
-        .all()
-    )
 
-    # Statistiche: un nucleo familiare con un solo membro attivo è una "iscrizione
-    # singola", non va conteggiato come famiglia nelle statistiche (nucleo = famiglia
-    # con più di un partecipante attivo). Il filtro per evento (PreCunFest/Campo
-    # Famiglie/solo CunFest) è per partecipante: una famiglia resta visibile se ha
-    # almeno un partecipante del pacchetto selezionato. Le statistiche contano
-    # sempre i soli partecipanti attivi, indipendentemente dal filtro "stato"
-    # (che riguarda solo cosa viene mostrato in elenco).
-    def _match_evento(p: Partecipante) -> bool:
-        if evento == "tutti":
-            return True
-        campo = CAMPO_EVENTO.get(evento)
-        return bool(campo and getattr(p, campo, False))
+@app.post("/dashboard/ricerca")
+async def dashboard_ricerca(request: Request, db: Session = Depends(get_db)):
+    username = get_current_operatore_username(request)
+    if not username:
+        return RedirectResponse(url="/login", status_code=303)
+    filtri = _filtri_da_dati(await request.form())
+    edizione = db.query(Edizione).filter_by(stato="attiva").one_or_none()
+    return _pagina_ricerca(request, db, username, edizione, filtri, False)
 
-    def _match_stato(p: Partecipante) -> bool:
-        if stato == "annullati":
-            return p.stato_iscrizione == "Annullata"
-        if stato == "attivi":
-            return p.stato_iscrizione != "Annullata"
-        return True  # "tutti"
 
-    attivi_per_famiglia = [
-        [p for p in famiglia.partecipanti if p.stato_iscrizione != "Annullata" and _match_evento(p)]
-        for famiglia in famiglie
-    ]
-    totale_partecipanti = sum(len(attivi) for attivi in attivi_per_famiglia)
-    nuclei_familiari = sum(1 for attivi in attivi_per_famiglia if len(attivi) > 1)
-    iscritti_singoli = sum(1 for attivi in attivi_per_famiglia if len(attivi) == 1)
-
-    famiglie_filtrate = [
-        famiglia
-        for famiglia in famiglie
-        if any(_match_evento(p) and _match_stato(p) for p in famiglia.partecipanti)
-    ]
-
-    return templates.TemplateResponse(
-        request=request,
-        name="dashboard.html",
-        context={
-            "title": "Dashboard operatori",
-            "username": username,
-            "famiglie": famiglie_filtrate,
-            "msg": msg,
-            "totale_partecipanti": totale_partecipanti,
-            "nuclei_familiari": nuclei_familiari,
-            "iscritti_singoli": iscritti_singoli,
-            "evento_corrente": evento,
-            "stato_corrente": stato,
+async def _download_pernottanti(request: Request, db: Session, edizione: Edizione):
+    dati = await request.form()
+    ambito = dati.get("ambito")
+    if ambito not in ("completo", "filtrato"):
+        raise HTTPException(status_code=422, detail="Tipo di download non valido.")
+    filtri = FiltriRicerca(stato="tutti") if ambito == "completo" else _filtri_da_dati(dati)
+    selezione = seleziona_pernottanti(ricerca_partecipanti(db, edizione.id, filtri))
+    return Response(
+        content=genera_excel(selezione),
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+        headers={
+            "Content-Disposition": f'attachment; filename="pernottanti-{edizione.anno}.xlsx"',
+            "Cache-Control": "no-store",
         },
     )
+
+
+@app.post("/dashboard/pernottanti")
+async def dashboard_pernottanti(request: Request, db: Session = Depends(get_db)):
+    if not get_current_operatore_username(request):
+        return RedirectResponse(url="/login", status_code=303)
+    edizione = db.query(Edizione).filter_by(stato="attiva").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione attiva non trovata.")
+    return await _download_pernottanti(request, db, edizione)
 
 
 def _registra_aggiornamento_prezzo(partecipante: Partecipante, db: Session) -> OperazioneEdizione:
@@ -2112,30 +2145,34 @@ def edizioni_storico(edizione_id: int, request: Request, db: Session = Depends(g
     edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
     if not edizione:
         raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
-    iscrizioni = (
-        db.query(
-            Famiglia.referente_nome,
-            Famiglia.referente_cognome,
-            Famiglia.email,
-            Partecipante.nome,
-            Partecipante.cognome,
-            Partecipante.stato_iscrizione,
-            Partecipante.prezzo_netto,
-            Pagamento.importo_dovuto,
-            Pagamento.importo_pagato,
-            Pagamento.stato.label("stato_pagamento"),
-        )
-        .join(Partecipante, Partecipante.famiglia_id == Famiglia.id)
-        .outerjoin(Pagamento, Pagamento.partecipante_id == Partecipante.id)
-        .filter(Famiglia.edizione_id == edizione_id)
-        .order_by(Famiglia.referente_cognome, Famiglia.referente_nome, Partecipante.cognome, Partecipante.nome)
-        .all()
-    )
-    return templates.TemplateResponse(
-        request=request,
-        name="storico_edizione.html",
-        context={"title": "Storico edizione", "username": username, "edizione": edizione, "iscrizioni": iscrizioni},
-    )
+    return _pagina_ricerca(request, db, username, edizione, FiltriRicerca(stato="tutti"), True)
+
+
+@app.post("/edizioni/{edizione_id}/storico/ricerca")
+async def edizioni_storico_ricerca(
+    edizione_id: int, request: Request, db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
+    filtri = _filtri_da_dati(await request.form(), stato_default="tutti")
+    return _pagina_ricerca(request, db, username, edizione, filtri, True)
+
+
+@app.post("/edizioni/{edizione_id}/storico/pernottanti")
+async def edizioni_storico_pernottanti(
+    edizione_id: int, request: Request, db: Session = Depends(get_db),
+):
+    _, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    edizione = db.query(Edizione).filter_by(id=edizione_id, stato="chiusa").one_or_none()
+    if not edizione:
+        raise HTTPException(status_code=404, detail="Edizione chiusa non trovata.")
+    return await _download_pernottanti(request, db, edizione)
 
 
 def _pagina_cancellazione(

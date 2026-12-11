@@ -43,7 +43,7 @@ class StoricoEdizioniTests(unittest.TestCase):
                 email=f"{nome.lower()}@example.org",
             )
             partecipante = Partecipante(famiglia=famiglia, nome=nome, cognome="Esempio", prezzo_netto=42)
-            self.db.add(Pagamento(partecipante=partecipante, importo_dovuto=42, importo_pagato=12, stato="Parziale"))
+            self.db.add(Pagamento(partecipante=partecipante, importo_dovuto=42, importo_pagato=12, stato="Parzialmente_pagato"))
             if edizione is self.chiusa:
                 self.db.add(RicevutaPagamento(
                     famiglia=famiglia, nome_file_originale="documento-fittizio.pdf",
@@ -62,9 +62,9 @@ class StoricoEdizioniTests(unittest.TestCase):
         self.assertIn("Storico Esempio", html)
         self.assertIn("42.00", html)
         self.assertIn("12.00", html)
-        self.assertIn("Parziale", html)
+        self.assertIn("Parzialmente pagato", html)
         for escluso in ("Diverso Esempio", "Attuale Esempio", "documento-fittizio.pdf",
-                        "percorso-fittizio", "drive-fittizio", "/ricevute/", "<form"):
+                        "percorso-fittizio", "drive-fittizio", "/ricevute/", "/modifica-iscrizione/", "/ricalcola-prezzo/"):
             self.assertNotIn(escluso, html)
         self.assertIn(f"/edizioni/{self.chiusa.id}/storico",
                       main.edizioni_pagina(richiesta("admin-fittizio"), bozza=None, db=self.db).body.decode())

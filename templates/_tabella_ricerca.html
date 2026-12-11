@@ -1,0 +1,64 @@
+<div class="row g-3 mb-3">
+    <div class="col-12 col-sm-4"><div class="card operator-stat shadow-sm"><div class="card-body">
+        <div class="h4 mb-0">{{ totale_partecipanti }}</div><div class="small text-muted">Partecipanti mostrati</div>
+    </div></div></div>
+    <div class="col-12 col-sm-4"><div class="card operator-stat shadow-sm"><div class="card-body">
+        <div class="h4 mb-0">{{ nuclei_familiari }}</div><div class="small text-muted">Nuclei familiari (&gt;1 risultato)</div>
+    </div></div></div>
+    <div class="col-12 col-sm-4"><div class="card operator-stat shadow-sm"><div class="card-body">
+        <div class="h4 mb-0">{{ iscritti_singoli }}</div><div class="small text-muted">Iscrizioni singole</div>
+    </div></div></div>
+</div>
+{% if risultati %}
+<div class="table-responsive">
+    <table class="table table-striped align-middle table-stack">
+        <thead><tr>
+            {% for campo, etichetta in [('referente', 'Referente'), ('partecipante', 'Partecipante'), ('arrivo', 'Arrivo'), ('partenza', 'Partenza'), ('pagamento', 'Pagamento')] %}
+            <th><button class="btn btn-link p-0" type="submit" form="filtri-ricerca" name="ordinamento" value="{{ campo }}:{{ 'desc' if filtri.ordina == campo and filtri.direzione == 'asc' else 'asc' }}">{{ etichetta }} ↕</button></th>
+            {% endfor %}
+            <th>Dettagli</th>
+            {% if not storico %}<th>Azioni</th>{% endif %}
+        </tr></thead>
+        <tbody>
+        {% for r in risultati %}
+        {% set p = r.partecipante %}
+        {% set famiglia = p.famiglia %}
+        <tr>
+            <td data-label="Referente">{{ famiglia.referente_nome }} {{ famiglia.referente_cognome }}<br><small>#{{ famiglia.id }} · {{ famiglia.email }}{% if famiglia.telefono %} · {{ famiglia.telefono }}{% endif %}</small></td>
+            <td data-label="Partecipante">{{ p.nome }} {{ p.cognome }}</td>
+            <td data-label="Arrivo">{{ p.data_arrivo or '—' }}</td>
+            <td data-label="Partenza">{{ p.data_partenza or '—' }}</td>
+            <td data-label="Pagamento">
+                {{ stati_pagamento.get(r.stato_pagamento, 'Non disponibile') }}
+                {% if storico and p.pagamenti|length == 1 %}
+                <br><small>Dovuto: {{ p.pagamenti[0].importo_dovuto if p.pagamenti[0].importo_dovuto is not none else '—' }} · Pagato: {{ p.pagamenti[0].importo_pagato if p.pagamenti[0].importo_pagato is not none else '—' }}</small>
+                {% endif %}
+            </td>
+            <td data-label="Dettagli">
+                Età: {{ r.eta if r.eta is not none else 'Non disponibile' }}<br>
+                Stato: {{ STATI_ISCRIZIONE.get(p.stato_iscrizione, p.stato_iscrizione) }} · Fascia: {{ p.fascia_prezzo }}
+                {% for valore, etichetta in TIPI_EVENTO_LABELS.items() %}{% if p[CAMPO_EVENTO[valore]] %} · {{ etichetta }}{% endif %}{% endfor %}
+                {% if p.prezzo_netto is not none %}<br>Prezzo netto: {{ "%.2f"|format(p.prezzo_netto) }} €{% endif %}
+                {% if not storico and p.note %}<br><span class="fst-italic">{{ p.note }}</span>{% endif %}
+            </td>
+            {% if not storico %}
+            <td data-label="Azioni">
+                {% if p.stato_iscrizione != 'Annullata' %}
+                <a href="/modifica-iscrizione/{{ p.id }}" class="btn btn-sm btn-outline-secondary">Modifica</a>
+                <form method="post" action="/ricalcola-prezzo/{{ p.id }}" class="d-inline">
+                    <button type="submit" class="btn btn-sm btn-outline-primary">Ricalcola prezzo</button>
+                </form>
+                <a href="/dashboard/annulla/{{ p.id }}" class="btn btn-sm btn-outline-danger">
+                    {% if p.nome|trim|lower == famiglia.referente_nome|trim|lower and p.cognome|trim|lower == famiglia.referente_cognome|trim|lower %}Gestisci annullamento nucleo{% else %}Annulla iscrizione{% endif %}
+                </a>
+                {% endif %}
+            </td>
+            {% endif %}
+        </tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>
+{% else %}
+<p class="text-muted">Nessun partecipante corrisponde ai criteri selezionati.</p>
+{% endif %}

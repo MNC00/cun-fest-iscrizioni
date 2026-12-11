@@ -1,0 +1,26 @@
+{% if edizione %}
+<section class="card shadow-sm mb-3">
+    <div class="card-body">
+        <h2 class="h5">Elenco pernottanti per Vito</h2>
+        <p>Il file è un supporto parziale: non è una comunicazione alle autorità e non garantisce che i dati siano sufficienti agli adempimenti. Le date non confermano dove la persona dorme realmente.</p>
+        <p>Il file contiene dati personali: conservalo e condividilo solo in modo appropriato.</p>
+        {% for ambito, etichetta, selezione in [('completo', 'Tutta l’edizione', selezione_completa), ('filtrato', 'Risultati dei filtri applicati', selezione_filtrata)] %}
+        <div class="mb-3">
+            <strong>{{ etichetta }}:</strong> {{ selezione.persone|length }} pernottanti;
+            {{ selezione.date_da_verificare }} con date mancanti o incoerenti, esclusi e da verificare;
+            {{ selezione.anagrafiche_incomplete }} inclusi con data o luogo di nascita mancanti.
+            <form method="post" action="{{ '/edizioni/' ~ edizione.id ~ '/storico/pernottanti' if storico else '/dashboard/pernottanti' }}">
+                <input type="hidden" name="ambito" value="{{ ambito }}">
+                {% if ambito == 'filtrato' %}
+                {% for nome, valore in parametri_ricerca.items() %}
+                <input type="hidden" name="{{ nome }}" value="{{ valore if valore is not none else '' }}">
+                {% endfor %}
+                {% endif %}
+                <button class="btn btn-outline-primary mt-2" type="submit">Scarica Excel: {{ etichetta }}</button>
+            </form>
+        </div>
+        {% endfor %}
+        <p class="mb-0">Applica prima i filtri per aggiornare i risultati e i conteggi del download filtrato. Verifica e gestisci separatamente i casi esclusi o le informazioni mancanti.</p>
+    </div>
+</section>
+{% endif %}

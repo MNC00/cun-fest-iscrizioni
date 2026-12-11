@@ -1,0 +1,77 @@
+<form id="filtri-ricerca" method="post" action="{{ '/edizioni/' ~ edizione.id ~ '/storico/ricerca' if storico else '/dashboard/ricerca' }}" class="row g-2 align-items-end mb-3">
+    <div class="col-12 col-md-6">
+        <label class="form-label" for="partecipante">Cerca partecipante</label>
+        <input class="form-control" id="partecipante" name="partecipante" value="{{ filtri.partecipante }}">
+    </div>
+    <div class="col-12 col-md-6">
+        <label class="form-label" for="referente">Cerca referente</label>
+        <input class="form-control" id="referente" name="referente" value="{{ filtri.referente }}">
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="evento">Evento</label>
+        <select class="form-select" id="evento" name="evento">
+            <option value="tutti">Tutti</option>
+            {% for valore, etichetta in TIPI_EVENTO_LABELS.items() %}
+            <option value="{{ valore }}" {% if filtri.evento == valore %}selected{% endif %}>{{ etichetta }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="ordina">Ordina per</label>
+        <select class="form-select" id="ordina" name="ordina">
+            {% for valore, etichetta in [('partecipante', 'Partecipante'), ('referente', 'Referente'), ('arrivo', 'Arrivo'), ('partenza', 'Partenza'), ('pagamento', 'Pagamento')] %}
+            <option value="{{ valore }}" {% if filtri.ordina == valore %}selected{% endif %}>{{ etichetta }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="direzione">Direzione</label>
+        <select class="form-select" id="direzione" name="direzione">
+            <option value="asc" {% if filtri.direzione == 'asc' %}selected{% endif %}>Crescente</option>
+            <option value="desc" {% if filtri.direzione == 'desc' %}selected{% endif %}>Decrescente</option>
+        </select>
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="stato">Stato iscrizione</label>
+        <select class="form-select" id="stato" name="stato">
+            <option value="attivi" {% if filtri.stato == 'attivi' %}selected{% endif %}>Non annullate</option>
+            <option value="annullati" {% if filtri.stato == 'annullati' %}selected{% endif %}>Solo annullate</option>
+            <option value="tutti" {% if filtri.stato == 'tutti' %}selected{% endif %}>Tutte</option>
+        </select>
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="pagamento">Stato pagamento</label>
+        <select class="form-select" id="pagamento" name="pagamento">
+            <option value="tutti">Tutti</option>
+            {% for valore, etichetta in stati_pagamento.items() %}
+            <option value="{{ valore }}" {% if filtri.pagamento == valore %}selected{% endif %}>{{ etichetta }}</option>
+            {% endfor %}
+            <option value="non_disponibile" {% if filtri.pagamento == 'non_disponibile' %}selected{% endif %}>Non disponibile</option>
+        </select>
+    </div>
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="provenienza">Zona di provenienza</label>
+        <select class="form-select" id="provenienza" name="provenienza">
+            <option value="tutte">Tutte</option>
+            {% for zona in PROVENIENZE %}
+            <option value="{{ zona }}" {% if filtri.provenienza == zona %}selected{% endif %}>{{ zona }}</option>
+            {% endfor %}
+        </select>
+    </div>
+    {% for campo, etichetta in [('arrivo_da', 'Arrivo dal'), ('arrivo_a', 'Arrivo al'), ('partenza_da', 'Partenza dal'), ('partenza_a', 'Partenza al')] %}
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="{{ campo }}">{{ etichetta }}</label>
+        <input class="form-control" type="date" id="{{ campo }}" name="{{ campo }}" value="{{ filtri[campo] or '' }}">
+    </div>
+    {% endfor %}
+    {% for campo, etichetta in [('eta_da', 'Età minima'), ('eta_a', 'Età massima')] %}
+    <div class="col-12 col-sm-6 col-lg-3">
+        <label class="form-label" for="{{ campo }}">{{ etichetta }}</label>
+        <input class="form-control" type="number" min="0" id="{{ campo }}" name="{{ campo }}" value="{{ filtri[campo] if filtri[campo] is not none else '' }}">
+    </div>
+    {% endfor %}
+    <div class="col-12">
+        <button class="btn btn-primary" type="submit">Applica filtri</button>
+        <a class="btn btn-outline-secondary" href="{{ '/edizioni/' ~ edizione.id ~ '/storico' if storico else '/dashboard' }}">Azzera filtri</a>
+    </div>
+</form>
