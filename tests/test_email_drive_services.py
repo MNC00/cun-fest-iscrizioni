@@ -2,6 +2,7 @@ import base64
 import json
 import os
 import unittest
+import httpx
 from email import message_from_bytes
 from unittest.mock import Mock, patch
 
@@ -11,7 +12,13 @@ from app.drive_service import (
     crea_cartella_ricevute,
     normalizza_id_cartella,
 )
-from app.email_service import costruisci_email_conferma_nucleo, invia_conferma_nucleo
+from app.email_service import (
+    EmailNonInviataError,
+    EmailServiceError,
+    GOOGLE_TOKEN_URL,
+    costruisci_email_conferma_nucleo,
+    invia_conferma_nucleo,
+)
 
 
 def contesto(nome: str, prezzo: float | None) -> dict:
@@ -31,6 +38,85 @@ def contesto(nome: str, prezzo: float | None) -> dict:
 
 
 class EmailConfirmationTests(unittest.TestCase):
+    def test_errori_prima_dell_invio_non_contattano_gmail(self):
+        for variabili, contesti in (
+            ({}, [contesto("Anna", 120)]),
+            ({"GMAIL_SENDER_EMAIL": "mittente@example.org"}, [contesto("Anna", 120)]),
+            ({}, [{}]),
+        ):
+            with (
+                self.subTest(variabili=tuple(variabili), contesti=contesti),
+                patch.dict(os.environ, variabili, clear=True),
+                patch("app.email_service.httpx.post") as post,
+                self.assertRaises(EmailNonInviataError),
+            ):
+                invia_conferma_nucleo("famiglia@example.org", contesti)
+            post.assert_not_called()
+
+    def test_errori_autenticazione_non_avviano_richiesta_di_invio(self):
+        ambiente = {
+            "GMAIL_SENDER_EMAIL": "mittente@example.org", "GMAIL_CLIENT_ID": "id-fittizio",
+            "GMAIL_CLIENT_SECRET": "segreto-fittizio", "GMAIL_REFRESH_TOKEN": "refresh-fittizio",
+        }
+        for risposta in (
+            httpx.Response(400, json={"error": "invalid_grant", "dettaglio": "dato-riservato-fittizio"}),
+            httpx.Response(200, text="non-json"),
+            httpx.Response(200, json={}),
+            httpx.Response(200, json=[]),
+            httpx.ConnectError("rete-fittizia"),
+        ):
+            with (
+                self.subTest(risposta=type(risposta).__name__),
+                patch.dict(os.environ, ambiente, clear=True),
+                patch("app.email_service.httpx.post") as post,
+            ):
+                if isinstance(risposta, Exception):
+                    post.side_effect = risposta
+                else:
+                    post.return_value = risposta
+                with self.assertRaises(EmailNonInviataError) as errore:
+                    invia_conferma_nucleo("famiglia@example.org", [contesto("Anna", 120)])
+                self.assertNotIn("dato-riservato-fittizio", str(errore.exception))
+                post.assert_called_once()
+                self.assertEqual(post.call_args.args[0], GOOGLE_TOKEN_URL)
+
+    def test_timeout_e_risposte_negative_restano_prudentemente_incerti(self):
+        for risposta in (
+            httpx.ReadTimeout("timeout-fittizio"),
+            httpx.Response(503, text="dato-riservato-fittizio"),
+            httpx.Response(403, text="dato-riservato-fittizio"),
+            httpx.Response(302),
+            httpx.Response(200, text="non-json"),
+            httpx.Response(200, json={}),
+            httpx.Response(200, json=[]),
+        ):
+            with (
+                self.subTest(risposta=type(risposta).__name__),
+                patch.dict(os.environ, {"GMAIL_SENDER_EMAIL": "mittente@example.org"}, clear=True),
+                patch("app.email_service._ottieni_access_token", return_value="token-fittizio"),
+                patch("app.email_service.httpx.post") as post,
+            ):
+                if isinstance(risposta, Exception):
+                    post.side_effect = risposta
+                else:
+                    post.return_value = risposta
+                with self.assertRaises(EmailServiceError) as errore:
+                    invia_conferma_nucleo("famiglia@example.org", [contesto("Anna", 120)])
+                self.assertNotIsInstance(errore.exception, EmailNonInviataError)
+                self.assertNotIn("dato-riservato-fittizio", str(errore.exception))
+                post.assert_called_once()
+
+    def test_errore_mime_precede_la_richiesta_di_invio(self):
+        with (
+            patch.dict(os.environ, {"GMAIL_SENDER_EMAIL": "mittente@example.org"}, clear=True),
+            patch("app.email_service._ottieni_access_token", return_value="token-fittizio"),
+            patch("app.email_service.MIMEMultipart", side_effect=ValueError("errore-fittizio")),
+            patch("app.email_service.httpx.post") as post,
+            self.assertRaises(EmailNonInviataError),
+        ):
+            invia_conferma_nucleo("famiglia@example.org", [contesto("Anna", 120)])
+        post.assert_not_called()
+
     def test_family_confirmation_contains_every_participant_and_price(self):
         messaggio = costruisci_email_conferma_nucleo(
             [contesto("Anna", 120), contesto("Luca", 85)]
@@ -57,6 +143,7 @@ class EmailConfirmationTests(unittest.TestCase):
 
     def test_family_confirmation_includes_technical_reference(self):
         risposta = Mock(status_code=200)
+        risposta.json.return_value = {"id": "messaggio-fittizio"}
         with (
             patch.dict(os.environ, {"GMAIL_SENDER_EMAIL": "mittente@example.org"}),
             patch("app.email_service._ottieni_access_token", return_value="token-fittizio"),

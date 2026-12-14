@@ -58,7 +58,47 @@ Per invii multipli, controllare l'esito di ciascun file: quelli confermati
 restano registrati anche se altri falliscono o sono incerti. Non ricaricare
 un file dall'esito incerto senza prima accertare cosa sia avvenuto.
 
+### Se manca la conferma email
+
+L'iscrizione registrata rimane valida anche senza conferma email. Non inviare
+una nuova iscrizione per provare a ottenere la mail: può creare duplicati.
+
+- **Email non inviata:** il sistema ha accertato un errore precedente alla
+  richiesta di invio, ad esempio preparazione del messaggio, configurazione
+  assente o autenticazione Google non riuscita. Il tentativo viene conservato
+  come concluso con esito `non_avvenuto`, senza bloccare il cambio edizione.
+- **Esito incerto:** un problema durante la richiesta a Gmail o un errore
+  inatteso non permette di accertare l'esito. Il blocco rimane e non si
+  riprova automaticamente. Le risposte negative durante l'invio sono trattate
+  prudenzialmente come da verificare.
+- **Invio accettato:** non equivale alla consegna alla casella del destinatario.
+
+Per una verifica manuale da parte dell'amministratore, senza condividere
+contenuti dei messaggi, destinatari o segreti:
+
+1. Verificare nel pannello dell'hosting soltanto la presenza e la correttezza
+   della configurazione prevista per Gmail; non copiare valori nei log o in chat.
+2. Controllare localmente la categoria dell'errore nel log della conferma:
+   preparazione, configurazione, autenticazione, rete o codice HTTP. Le nuove
+   segnalazioni di questo percorso non riportano corpi di risposta Google,
+   destinatari o credenziali; i vecchi log possono contenerli e non vanno condivisi.
+3. Per un errore di autenticazione verificare autonomamente stato e validità
+   dell'autorizzazione OAuth nell'account amministrato. Il solo codice HTTP non
+   dimostra quale impostazione sia errata. Riautorizzazioni o cambi ai servizi
+   richiedono un intervento separato e autorizzato.
+4. Per un esito incerto seguire l'accertamento descritto sopra prima di una
+   risoluzione o di un eventuale reinvio manuale; il timeout non prova il mancato
+   invio. La nuova classificazione non risolve operazioni incerte già presenti.
+
+Le prove isolate riproducono gli errori citati ma non identificano la causa
+della singola prova online né verificano configurazione o consegna Gmail.
+
 ## Storico e verifiche
+
+Il numero tecnico della famiglia non viene mostrato nella conferma pubblica,
+nella dashboard, nello storico o nella modifica iscrizione. Gli identificativi
+interni restano globali e non vengono azzerati al cambio di edizione: servono a
+conservare i collegamenti, non a contare i nuclei della stagione.
 
 Da **Edizioni**, un amministratore attivo può consultare lo storico di
 un'edizione chiusa in sola lettura: iscrizioni e importi/stati di pagamento

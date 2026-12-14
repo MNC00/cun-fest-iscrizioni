@@ -30,6 +30,7 @@ async function inviaIscrizione(page: Page, numeroPartecipanti: number) {
   await expect(page.getByRole("alert")).toContainText(
     `partecipanti registrati: ${numeroPartecipanti}`,
   );
+  await expect(page.getByRole("alert")).not.toContainText(/famiglia\s*#/i);
   return risultato;
 }
 

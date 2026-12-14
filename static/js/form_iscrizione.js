@@ -360,9 +360,7 @@ document.addEventListener("DOMContentLoaded", function () {
                 if (ok) {
                     mostraAlert(
                         data.avviso_email ? "warning" : "success",
-                        "Iscrizione inviata con successo! Famiglia #" +
-                            data.famiglia_id +
-                            ", partecipanti registrati: " +
+                        "Iscrizione registrata, partecipanti registrati: " +
                             data.partecipanti_ids.length +
                             (data.avviso_email ? ". " + data.avviso_email : "")
                     );

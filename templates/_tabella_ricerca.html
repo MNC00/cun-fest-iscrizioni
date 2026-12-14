@@ -24,7 +24,7 @@
         {% set p = r.partecipante %}
         {% set famiglia = p.famiglia %}
         <tr>
-            <td data-label="Referente">{{ famiglia.referente_nome }} {{ famiglia.referente_cognome }}<br><small>#{{ famiglia.id }} · {{ famiglia.email }}{% if famiglia.telefono %} · {{ famiglia.telefono }}{% endif %}</small></td>
+            <td data-label="Referente">{{ famiglia.referente_nome }} {{ famiglia.referente_cognome }}<br><small>{{ famiglia.email }}{% if famiglia.telefono %} · {{ famiglia.telefono }}{% endif %}</small></td>
             <td data-label="Partecipante">{{ p.nome }} {{ p.cognome }}</td>
             <td data-label="Arrivo">{{ p.data_arrivo or '—' }}</td>
             <td data-label="Partenza">{{ p.data_partenza or '—' }}</td>

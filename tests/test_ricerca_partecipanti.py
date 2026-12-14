@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import main
 from app.auth import SESSION_COOKIE_NAME, create_session_token
 from app.export_pernottanti import seleziona_pernottanti
-from app.models import Edizione, Famiglia, Operatore, Pagamento, Partecipante
+from app.models import Edizione, Famiglia, Operatore, Pagamento, Partecipante, PeriodoEvento
 from app.ricerca_partecipanti import (
     FiltriNonValidi,
     FiltriRicerca,
@@ -32,7 +32,7 @@ def esegui_senza_rete(coroutine):
 class RicercaPartecipantiTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")
-        for modello in (Edizione, Famiglia, Partecipante, Pagamento, Operatore):
+        for modello in (Edizione, Famiglia, Partecipante, Pagamento, Operatore, PeriodoEvento):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.engine.dispose)
@@ -162,6 +162,7 @@ class RicercaPartecipantiTests(unittest.TestCase):
         self.assertNotIn("Dora Inventata", html)
         self.assertNotIn("Elda Storica", html)
         self.assertIn(f"/modifica-iscrizione/{self.prima.id}", html)
+        self.assertNotIn(f"#{self.prima.famiglia_id}", html)
         self.assertIn('name="partecipante" value="bea"', html)
         self.assertIn('name="referente" value="ada"', html)
         self.assertIn('name="ordinamento" value="arrivo:asc"', html)
@@ -176,6 +177,7 @@ class RicercaPartecipantiTests(unittest.TestCase):
         ))
         html = pagina.body.decode()
         self.assertIn("Elda Storica", html)
+        self.assertNotRegex(html, r"<small>#\d+")
         self.assertNotIn("Bea Esempio", html)
         self.assertNotIn("/modifica-iscrizione/", html)
         self.assertNotIn("/ricalcola-prezzo/", html)
@@ -192,6 +194,15 @@ class RicercaPartecipantiTests(unittest.TestCase):
                 self.attiva_id, self.richiesta("admin-fittizio"), self.db,
             ))
         self.assertEqual(errore.exception.status_code, 404)
+
+    def test_modifica_mostra_referente_senza_numero_famiglia(self):
+        pagina = main.modifica_iscrizione_form(
+            self.prima.id, self.richiesta("operatore-fittizio"), self.db,
+        )
+        html = pagina.body.decode()
+        self.assertIn("referente: Ada Esempio", html)
+        self.assertNotIn(f"famiglia #{self.prima.famiglia_id}", html)
+        self.assertIn(f'action="/modifica-iscrizione/{self.prima.id}"', html)
 
     def test_dashboard_senza_autenticazione_non_espone_risultati(self):
         risposta = esegui_senza_rete(main.dashboard_ricerca(self.richiesta(), self.db))

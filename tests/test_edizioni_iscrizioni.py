@@ -1,7 +1,9 @@
 import unittest
+import os
 from datetime import date
 from unittest.mock import patch
 
+import httpx
 from fastapi import HTTPException
 from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
@@ -95,6 +97,71 @@ class IscrizioniEdizioniTests(unittest.TestCase):
         self.assertEqual(operazione.stato, "incerta")
         self.assertEqual(operazione.oggetto_id, famiglia.id)
         self.assertIn("esito dell'email", risposta["avviso_email"])
+
+    def test_conferma_non_inviata_conserva_iscrizione_senza_blocco_incerto(self):
+        for fase in ("contesto", "invio"):
+            with (
+                self.subTest(fase=fase),
+                patch.object(main, "calcola_prezzo_partecipante"),
+                patch.object(main, "sincronizza_pagamento"),
+                patch.object(main, "_contesto_email_partecipante", return_value={}) as contesto,
+                patch.object(main, "invia_conferma_nucleo") as invia,
+            ):
+                if fase == "contesto":
+                    contesto.side_effect = ValueError("errore fittizio di preparazione")
+                else:
+                    invia.side_effect = main.EmailNonInviataError("configurazione fittizia assente")
+                risposta = main.iscriviti(self.payload(), self.db)
+                famiglia = self.db.get(Famiglia, risposta["famiglia_id"])
+                self.assertEqual(len(famiglia.partecipanti), 1)
+                operazione = self.db.query(OperazioneEdizione).filter_by(oggetto_id=famiglia.id).one()
+                self.assertEqual(operazione.stato, "conclusa")
+                self.assertEqual(operazione.esito_accertato, "non_avvenuto")
+                self.assertIn("non è stata inviata", risposta["avviso_email"])
+                self.assertNotIn("incerto", risposta["avviso_email"])
+                self.assertEqual(invia.call_count, 0 if fase == "contesto" else 1)
+
+    def test_percorso_email_completo_con_gmail_simulato(self):
+        ambiente = {
+            "GMAIL_SENDER_EMAIL": "mittente@example.org", "GMAIL_CLIENT_ID": "id-fittizio",
+            "GMAIL_CLIENT_SECRET": "segreto-fittizio", "GMAIL_REFRESH_TOKEN": "refresh-fittizio",
+            "BASE_URL": "https://cunfest.example.org",
+        }
+        for risposta_invio, stato in (
+            (httpx.Response(200, json={"id": "messaggio-fittizio"}), "conclusa"),
+            (httpx.ReadTimeout("timeout fittizio"), "incerta"),
+        ):
+            with (
+                self.subTest(stato=stato),
+                patch.dict(os.environ, ambiente, clear=True),
+                patch.object(main, "calcola_prezzo_partecipante"),
+                patch("app.email_service.httpx.post", side_effect=[
+                    httpx.Response(200, json={"access_token": "token-fittizio"}), risposta_invio,
+                ]) as post,
+            ):
+                risposta = main.iscriviti(self.payload(), self.db)
+                famiglia = self.db.get(Famiglia, risposta["famiglia_id"])
+                self.assertEqual(len(famiglia.partecipanti), 1)
+                self.assertTrue(famiglia.token_ricevute)
+                operazione = self.db.query(OperazioneEdizione).filter_by(oggetto_id=famiglia.id).one()
+                self.assertEqual(operazione.stato, stato)
+                self.assertEqual(post.call_count, 2)
+                if stato == "conclusa":
+                    self.assertIsNone(risposta["avviso_email"])
+                else:
+                    self.assertIn("esito dell'email", risposta["avviso_email"])
+
+    def test_percorso_email_senza_configurazione_non_effettua_invio(self):
+        with (
+            patch.dict(os.environ, {}, clear=True),
+            patch.object(main, "calcola_prezzo_partecipante"),
+            patch("app.email_service.httpx.post") as post,
+        ):
+            risposta = main.iscriviti(self.payload(), self.db)
+        post.assert_not_called()
+        self.assertIn("non è stata inviata", risposta["avviso_email"])
+        self.assertEqual(len(self.db.get(Famiglia, risposta["famiglia_id"]).partecipanti), 1)
+        self.assertEqual(self.db.query(OperazioneEdizione).one().esito_accertato, "non_avvenuto")
 
     def test_ricalcolo_registra_email_prima_dell_invio_e_segnala_esito_incerto(self):
         partecipante = self.famiglia_attiva.partecipanti[0]

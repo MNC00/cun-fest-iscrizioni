@@ -272,7 +272,7 @@ class PrezziPastiTests(unittest.TestCase):
             risposta = main.iscriviti(self.payload_iscrizione(), self.db)
         invia.assert_called_once()
         self.assertIn("esito dell'email", risposta["avviso_email"])
-        self.assertTrue(any("Invio email di conferma fallito" in riga for riga in log.output))
+        self.assertTrue(any("Conferma iscrizione con esito incerto" in riga for riga in log.output))
         self.db.expire_all()
         salvato = self.db.get(Partecipante, risposta["partecipanti_ids"][0])
         self.assertEqual(float(salvato.prezzo_netto), 15)

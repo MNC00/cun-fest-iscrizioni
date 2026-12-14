@@ -50,7 +50,11 @@ _LABEL_PASTO = {
 
 
 class EmailServiceError(Exception):
-    """Errore applicativo nell'invio di una email tramite SMTP."""
+    """Errore applicativo nell'invio di una email tramite Gmail API."""
+
+
+class EmailNonInviataError(EmailServiceError):
+    """Errore accertato prima della richiesta di invio a Gmail."""
 
 
 # --------------------------------------------------------------------------
@@ -379,7 +383,7 @@ def _ottieni_access_token() -> str:
     refresh_token = os.getenv("GMAIL_REFRESH_TOKEN")
 
     if not client_id or not client_secret or not refresh_token:
-        raise EmailServiceError(
+        raise EmailNonInviataError(
             "GMAIL_CLIENT_ID, GMAIL_CLIENT_SECRET e GMAIL_REFRESH_TOKEN devono essere "
             "configurate come variabili d'ambiente (vedi scripts/gmail_oauth_setup.py)."
         )
@@ -396,18 +400,20 @@ def _ottieni_access_token() -> str:
             timeout=10.0,
         )
     except httpx.HTTPError as exc:
-        logger.error("Errore di rete nel refresh del token Gmail: %s", exc)
-        raise EmailServiceError(f"Invio email fallito: impossibile contattare Google ({exc})") from exc
+        raise EmailNonInviataError("Autenticazione Gmail: errore di rete prima dell'invio.") from exc
 
     if risposta.status_code >= 400:
-        logger.error("Refresh del token Gmail fallito (status %s): %s", risposta.status_code, risposta.text)
-        raise EmailServiceError(
-            f"Invio email fallito: refresh token Google non valido o revocato ({risposta.text})"
+        raise EmailNonInviataError(
+            f"Autenticazione Gmail rifiutata (HTTP {risposta.status_code}); nessun invio eseguito."
         )
 
-    access_token = risposta.json().get("access_token")
-    if not access_token:
-        raise EmailServiceError("Invio email fallito: risposta di Google priva di access_token.")
+    try:
+        dati = risposta.json()
+    except ValueError as exc:
+        raise EmailNonInviataError("Autenticazione Gmail: risposta non valida prima dell'invio.") from exc
+    access_token = dati.get("access_token") if isinstance(dati, dict) else None
+    if not isinstance(access_token, str) or not access_token:
+        raise EmailNonInviataError("Autenticazione Gmail: access_token mancante prima dell'invio.")
     return access_token
 
 
@@ -433,20 +439,23 @@ def invia_email(
     """
     sender_email = os.getenv("GMAIL_SENDER_EMAIL")
     if not sender_email:
-        raise EmailServiceError("GMAIL_SENDER_EMAIL deve essere configurata come variabile d'ambiente.")
+        raise EmailNonInviataError("GMAIL_SENDER_EMAIL deve essere configurata come variabile d'ambiente.")
 
     access_token = _ottieni_access_token()
 
-    messaggio = MIMEMultipart("alternative")
-    messaggio["Subject"] = oggetto
-    messaggio["From"] = sender_email
-    messaggio["To"] = destinatario
-    if riferimento_tecnico is not None:
-        messaggio["Message-ID"] = f"<{riferimento_tecnico}@cunfest.invalid>"
-    messaggio.attach(MIMEText(contenuto_testo or _html_a_testo(contenuto_html), "plain", "utf-8"))
-    messaggio.attach(MIMEText(contenuto_html, "html", "utf-8"))
+    try:
+        messaggio = MIMEMultipart("alternative")
+        messaggio["Subject"] = oggetto
+        messaggio["From"] = sender_email
+        messaggio["To"] = destinatario
+        if riferimento_tecnico is not None:
+            messaggio["Message-ID"] = f"<{riferimento_tecnico}@cunfest.invalid>"
+        messaggio.attach(MIMEText(contenuto_testo or _html_a_testo(contenuto_html), "plain", "utf-8"))
+        messaggio.attach(MIMEText(contenuto_html, "html", "utf-8"))
 
-    raw = base64.urlsafe_b64encode(messaggio.as_bytes()).decode("ascii")
+        raw = base64.urlsafe_b64encode(messaggio.as_bytes()).decode("ascii")
+    except (TypeError, ValueError, UnicodeError) as exc:
+        raise EmailNonInviataError("Preparazione MIME non riuscita; nessun invio eseguito.") from exc
 
     try:
         risposta = httpx.post(
@@ -459,19 +468,22 @@ def invia_email(
             timeout=10.0,
         )
     except httpx.HTTPError as exc:
-        logger.error("Errore di rete nell'invio email a %s tramite Gmail API: %s", destinatario, exc)
-        raise EmailServiceError(f"Invio email fallito: errore di rete verso Gmail API ({exc})") from exc
+        raise EmailServiceError("Gmail API: errore di rete, esito dell'invio incerto.") from exc
 
-    if risposta.status_code >= 400:
-        dettaglio = risposta.text
-        logger.error(
-            "Gmail API ha rifiutato l'invio a %s (status %s): %s", destinatario, risposta.status_code, dettaglio
-        )
+    if not 200 <= risposta.status_code < 300:
         raise EmailServiceError(
-            f"Invio email fallito: Gmail API ha risposto con errore {risposta.status_code} ({dettaglio})"
+            f"Gmail API: risposta HTTP {risposta.status_code}; verificare l'esito prima di riprovare."
         )
 
-    logger.info("Email inviata con successo a %s (oggetto: %s)", destinatario, oggetto)
+    try:
+        dati = risposta.json()
+    except ValueError as exc:
+        raise EmailServiceError("Gmail API: risposta non valida, esito dell'invio incerto.") from exc
+    messaggio_id = dati.get("id") if isinstance(dati, dict) else None
+    if not isinstance(messaggio_id, str) or not messaggio_id:
+        raise EmailServiceError("Gmail API: conferma di accettazione assente, esito dell'invio incerto.")
+
+    logger.info("Gmail API ha accettato la richiesta di invio; consegna non verificata.")
 
 
 # --------------------------------------------------------------------------
@@ -488,7 +500,10 @@ def invia_conferma_nucleo(
     email: str, contesti: list[dict], riferimento_tecnico: str | None = None
 ) -> None:
     """Invia una sola email di conferma per tutti i partecipanti del nucleo inviati insieme."""
-    pacchetto = costruisci_email_conferma_nucleo(contesti)
+    try:
+        pacchetto = costruisci_email_conferma_nucleo(contesti)
+    except (KeyError, TypeError, ValueError) as exc:
+        raise EmailNonInviataError("Preparazione della conferma non riuscita; nessun invio eseguito.") from exc
     invia_email(
         email, pacchetto["oggetto"], pacchetto["html"], pacchetto["testo"],
         riferimento_tecnico=riferimento_tecnico,

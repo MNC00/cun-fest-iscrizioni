@@ -44,6 +44,7 @@ from app.eliminazione_edizioni import (
 )
 from app.export_pernottanti import genera_excel, seleziona_pernottanti
 from app.email_service import (
+    EmailNonInviataError,
     EmailServiceError,
     formatta_data_italiana,
     formatta_pasto,
@@ -429,24 +430,34 @@ def iscriviti(payload: IscrizioneFamigliaRequest, db: Session = Depends(get_db))
 
         avviso_email = None
         try:
+            try:
+                contesti = [_contesto_email_partecipante(p, db) for p in partecipanti_creati]
+            except Exception as exc:
+                db.rollback()
+                raise EmailNonInviataError(
+                    f"Preparazione dei dati della conferma non riuscita ({type(exc).__name__})."
+                ) from exc
             invia_conferma_nucleo(
                 email=famiglia.email,
-                contesti=[_contesto_email_partecipante(p, db) for p in partecipanti_creati],
+                contesti=contesti,
                 riferimento_tecnico=operazione.riferimento_tecnico,
             )
             operazione.stato = "conclusa"
+        except EmailNonInviataError as exc:
+            operazione.stato = "conclusa"
+            operazione.esito_accertato = "non_avvenuto"
+            avviso_email = "Iscrizione registrata, ma l'email di conferma non è stata inviata. Contatta gli organizzatori."
+            logger.error("Conferma iscrizione non inviata: %s", exc)
         except EmailServiceError as exc:
             operazione.stato = "incerta"
             avviso_email = "Iscrizione registrata, ma l'esito dell'email di conferma non è certo. Contatta gli organizzatori."
             logger.error(
-                "Invio email di conferma fallito per famiglia %s: %s", famiglia.id, exc
+                "Conferma iscrizione con esito incerto: %s", exc
             )
-        except Exception:
+        except Exception as exc:
             operazione.stato = "incerta"
             avviso_email = "Iscrizione registrata, ma l'esito dell'email di conferma non è certo. Contatta gli organizzatori."
-            logger.exception(
-                "Preparazione o invio della conferma fallito per famiglia %s", famiglia.id
-            )
+            logger.error("Conferma iscrizione con esito incerto: errore inatteso (%s).", type(exc).__name__)
         db.commit()
 
         return {

@@ -46,6 +46,15 @@ Per ogni partecipante con iscrizione non annullata e date di arrivo e partenza p
 **Email** (`app/email_service.py`)
 Funzioni `costruisci_email_*` generano `{oggetto, html, testo}` per i vari casi, fedeli nei contenuti al vecchio sistema Apps Script. La conferma d'iscrizione è aggregata per invio; gli aggiornamenti prezzo restano per singolo partecipante. `invia_email()` usa la Gmail API con OAuth. Il consenso richiesto include `gmail.send` e `drive.file`; il refresh token si ottiene con `scripts/gmail_oauth_setup.py`. Errori email vengono loggati senza bloccare l'operazione DB già commit-ata.
 
+Per la conferma iniziale, un errore accertato prima della richiesta di invio
+conclude il tentativo come `non_avvenuto` e produce un avviso di mancato invio.
+Un errore durante la richiesta o una risposta senza conferma valida resta
+prudenzialmente incerto e bloccante, senza reinvii automatici. L'accettazione
+richiede una risposta HTTP riuscita e un ID messaggio, e non prova la consegna.
+La diagnostica della conferma evita destinatari e corpi di risposta del fornitore.
+I numeri famiglia restano chiavi tecniche globali, non mostrate nelle schermate
+pubbliche, operative e storiche; non viene introdotto un progressivo annuale.
+
 **Annullamento self-service** (`GET/POST /annulla/{token}`)
 Ogni partecipante riceve un `token_annullamento` univoco alla creazione, usato in un link incluso nelle email di conferma/aggiornamento (nessun login richiesto). Da quella pagina può annullare solo la propria iscrizione (indicando un nuovo referente per il nucleo, se restano altri iscritti) oppure annullare in un'unica soluzione tutto il nucleo familiare (un'unica email di recap con l'elenco di chi è stato annullato).
 
