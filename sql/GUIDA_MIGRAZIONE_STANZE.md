@@ -2,16 +2,17 @@
 
 ## Stato e verifiche
 
-La funzionalità è in sviluppo: non distribuire il codice né applicare la
-migrazione al database dell'app finché implementazione e verifiche non
-sono complete e l'utente non conferma il passaggio.
+Prima di distribuire la funzionalità in un ambiente, verificare i prerequisiti
+e ottenere la conferma dell'utente per la migrazione e la distribuzione.
 
 Il corpo di `alter_gestione_stanze.sql` è stato verificato su PostgreSQL
 tramite `test_gestione_stanze.sql`: lo script di prova crea un proprio
 schema con dati inventati e annulla automaticamente ogni modifica. È una
-prova su uno schema temporaneo, non una verifica del database dell'app né
-dell'intero file di migrazione con il suo `COMMIT`. La prova è stata
-eseguita dall'utente sul servizio di sviluppo condiviso.
+prova su uno schema temporaneo, non una verifica del database dell'app. La
+prova è stata eseguita dall'utente sul servizio di sviluppo condiviso.
+Successivamente il file completo, incluso il `COMMIT`, è stato verificato su
+PostgreSQL 17 locale con uno schema minimale e dati inventati; questa prova
+non garantisce la compatibilità con un database esistente.
 
 ## Prerequisiti e compatibilità
 

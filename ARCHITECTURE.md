@@ -48,7 +48,7 @@ modulo pubblico di estensione.
 Le iscrizioni precedenti possono mantenere `genere` nullo. La pagina di
 modifica consente agli operatori attivi di consultare le richieste comuni e di
 modificare genere e preferenza personale senza perdere le note esistenti.
-La gestione delle stanze è in sviluppo: per uno schema esistente consultare
+Per predisporre uno schema esistente consultare
 [la guida alla migrazione](sql/GUIDA_MIGRAZIONE_STANZE.md), senza applicarla
 ai sistemi reali o distribuire il codice senza conferma.
 

@@ -1,7 +1,7 @@
 -- Preparazione per la gestione stanze. Non eseguire su dati reali senza
--- verifica dei prerequisiti e autorizzazione esplicita. Il corpo è stato
--- provato solo nello schema temporaneo con dati inventati; il file completo
--- non è ancora stato eseguito sul database dell'app.
+-- verifica dei prerequisiti e autorizzazione esplicita. Il file completo è
+-- stato provato su PostgreSQL locale con dati inventati; questo non garantisce
+-- la compatibilità con un database esistente.
 -- Richiede lo schema con edizioni già applicato. La transazione fallisce
 -- integralmente se colonne o tabelle esistono già: non rieseguire alla cieca.
 
