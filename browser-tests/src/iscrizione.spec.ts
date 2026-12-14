@@ -9,7 +9,7 @@ test("la homepage collega l'informativa privacy pubblica", async ({ page }) => {
   await page.goto("/");
   await expect(page.getByRole("link", { name: "Informativa privacy" })).toHaveAttribute(
     "href",
-    "https://sites.google.com/view/pgstimm/privacypolicy?authuser=1",
+    "https://sites.google.com/view/pgstimm/privacy?authuser=1",
   );
 });
 
