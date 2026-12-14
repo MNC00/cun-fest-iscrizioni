@@ -5,6 +5,14 @@ import { expect, test } from "./fixtures";
 const ETICHETTA_PERNOTTAMENTO =
   "Resto a Bosco domenica sera per dare una mano a smontare e sistemare lunedì";
 
+test("la homepage collega l'informativa privacy pubblica", async ({ page }) => {
+  await page.goto("/");
+  await expect(page.getByRole("link", { name: "Informativa privacy" })).toHaveAttribute(
+    "href",
+    "https://sites.google.com/view/pgstimm/privacypolicy?authuser=1",
+  );
+});
+
 async function compilaPartecipante(
   blocco: Locator,
   nome: string,
