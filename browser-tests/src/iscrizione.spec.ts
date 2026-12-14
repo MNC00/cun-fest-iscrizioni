@@ -41,6 +41,30 @@ test("iscrizione singola", async ({ page }) => {
   await inviaIscrizione(page, 1);
 });
 
+for (const avviso of [
+  "Iscrizione registrata, ma l'email di conferma non è stata inviata. Contatta gli organizzatori.",
+  "Iscrizione registrata, ma l'esito dell'email di conferma non è certo. Contatta gli organizzatori.",
+]) {
+  test(`avviso senza numero famiglia: ${avviso}`, async ({ page }) => {
+    await page.route("**/iscriviti", async (route) => {
+      if (route.request().method() !== "POST") {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({
+        json: { status: "ok", famiglia_id: 987654, partecipanti_ids: [123], avviso_email: avviso },
+      });
+    });
+    await page.goto("/iscriviti");
+    await page.locator('[name="referente_email"]').fill("prova@example.org");
+    await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+    await inviaIscrizione(page, 1);
+    await expect(page.getByRole("alert")).toContainText(avviso);
+    await expect(page.getByRole("alert")).toHaveClass(/alert-warning/);
+    await expect(page.getByRole("alert")).not.toContainText("987654");
+  });
+}
+
 test("iscrizione familiare", async ({ page }) => {
   await page.goto("/iscriviti");
   await page.getByLabel("Nucleo familiare (più persone)").check();
