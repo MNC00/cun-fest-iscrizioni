@@ -44,9 +44,10 @@ document.addEventListener("DOMContentLoaded", function () {
         const checkCampoFamiglie = blocco.querySelector('[data-field="flag_campo_famiglie"]');
         const checkCunFest = blocco.querySelector('[data-field="flag_cun_fest"]');
         const checkBoscoDomenica = blocco.querySelector('[data-field="flag_bosco_domenica"]');
-        const campiPasto = blocco.querySelectorAll(".campo-pasto");
+        const pastoPartenza = blocco.querySelector('[data-field="pasto_partenza"]');
         const msgBoscoDomenica = blocco.querySelector(".msg-bosco-domenica");
         const campoCenaDomenica = blocco.querySelector(".campo-cena-domenica");
+        const campoBoscoDomenica = blocco.querySelector(".campo-bosco-domenica");
         const btnRimuovi = blocco.querySelector(".btn-rimuovi-partecipante");
         const inputDataArrivo = blocco.querySelector('[data-field="data_arrivo"]');
         const inputDataPartenza = blocco.querySelector('[data-field="data_partenza"]');
@@ -68,31 +69,33 @@ document.addEventListener("DOMContentLoaded", function () {
             },
         });
         const aggiornaVincoliData = controlloDate.aggiorna;
+        const controlloPartenza = window.creaControlloPartenza({
+            partenza: inputDataPartenza,
+            pasto: pastoPartenza,
+            checkboxBosco: checkBoscoDomenica,
+            campoBosco: campoBoscoDomenica,
+            messaggioBosco: msgBoscoDomenica,
+            campoCena: campoCenaDomenica,
+        });
+        function aggiornaDateEPartenza() {
+            aggiornaVincoliData();
+            controlloPartenza.aggiorna();
+        }
         blocco.validaDate = () => checkModalitaPranzo.checked || controlloDate.valida();
 
         // PreCunFest e Campo Famiglie sono mutuamente esclusivi (si svolgono in contemporanea)
         if (checkPrecun && checkCampoFamiglie) {
             checkPrecun.addEventListener("change", function () {
                 if (checkPrecun.checked) checkCampoFamiglie.checked = false;
-                aggiornaVincoliData();
+                aggiornaDateEPartenza();
             });
             checkCampoFamiglie.addEventListener("change", function () {
                 if (checkCampoFamiglie.checked) checkPrecun.checked = false;
-                aggiornaVincoliData();
+                aggiornaDateEPartenza();
             });
         }
         if (checkCunFest) {
-            checkCunFest.addEventListener("change", aggiornaVincoliData);
-        }
-
-        function aggiornaVisibilitaCenaDomenica() {
-            const boscoAttivo = checkBoscoDomenica.checked;
-            msgBoscoDomenica.classList.toggle("d-none", !boscoAttivo);
-            campoCenaDomenica.classList.toggle("d-none", !boscoAttivo);
-            campoCenaDomenica.querySelectorAll("input").forEach((radio) => {
-                radio.disabled = !boscoAttivo;
-                if (!boscoAttivo) radio.checked = false;
-            });
+            checkCunFest.addEventListener("change", aggiornaDateEPartenza);
         }
 
         function aggiornaModalitaIscrizione() {
@@ -105,11 +108,11 @@ document.addEventListener("DOMContentLoaded", function () {
             });
             blocchiPranzoCun.forEach((el) => el.classList.toggle("d-none", !isPranzoCun));
             if (!isPranzoCun) {
-                aggiornaVincoliData();
+                aggiornaDateEPartenza();
                 // Il toggle qui sopra su blocchiEventiNormali rimuove "d-none" anche dal
                 // blocco cena-domenica (ne fa parte): va ripristinato in base al flag
-                // "Vorrei dormire a Bosco la domenica sera", non reso sempre visibile.
-                aggiornaVisibilitaCenaDomenica();
+                // di pernottamento, ma non deve renderlo visibile fuori dall'ultimo giorno.
+                controlloPartenza.aggiorna();
             }
         }
 
@@ -118,8 +121,6 @@ document.addEventListener("DOMContentLoaded", function () {
             checkModalitaPranzo.addEventListener("change", aggiornaModalitaIscrizione);
         }
         aggiornaModalitaIscrizione();
-
-        checkBoscoDomenica.addEventListener("change", aggiornaVisibilitaCenaDomenica);
 
         btnRimuovi.addEventListener("click", function () {
             blocco.remove();

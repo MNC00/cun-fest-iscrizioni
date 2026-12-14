@@ -60,3 +60,64 @@ window.creaControlloDate = function ({ arrivo, partenza, nota, periodi, eventi }
     });
     return { aggiorna, valida: () => verifica(true) };
 };
+
+window.creaControlloPartenza = function ({
+    partenza,
+    pasto,
+    checkboxBosco,
+    campoBosco,
+    messaggioBosco,
+    campoCena,
+}) {
+    const opzioniComplete = [
+        { valore: "prima_colazione", etichetta: "Prima di colazione" },
+        { valore: "colazione", etichetta: "Colazione" },
+        { valore: "pranzo", etichetta: "Pranzo" },
+        { valore: "cena", etichetta: "Cena" },
+        { valore: "dopo_cena", etichetta: "Dopo cena" },
+    ];
+
+    function aggiorna() {
+        const ultimoGiorno = Boolean(partenza.value && partenza.max && partenza.value === partenza.max);
+        const valoreSelezionato = pasto.value;
+        const opzioniDisponibili = ultimoGiorno ? opzioniComplete.slice(0, 3) : opzioniComplete;
+        const nessunoLegacy = valoreSelezionato === "nessuno" &&
+            pasto.querySelector('option[value="nessuno"][data-legacy="true"]');
+
+        pasto.replaceChildren(...opzioniDisponibili.map(({ valore, etichetta }) => new Option(etichetta, valore)));
+        if (nessunoLegacy) {
+            const opzioneLegacy = new Option("Nessuno (storico)", "nessuno");
+            opzioneLegacy.hidden = true;
+            opzioneLegacy.disabled = true;
+            opzioneLegacy.dataset.legacy = "true";
+            pasto.add(opzioneLegacy);
+        }
+
+        if (ultimoGiorno && ["cena", "dopo_cena"].includes(valoreSelezionato)) {
+            pasto.value = "pranzo";
+        } else if (nessunoLegacy) {
+            pasto.value = "nessuno";
+        } else if (opzioniDisponibili.some(({ valore }) => valore === valoreSelezionato)) {
+            pasto.value = valoreSelezionato;
+        } else {
+            pasto.value = ultimoGiorno ? "pranzo" : "prima_colazione";
+        }
+
+        campoBosco.classList.toggle("d-none", !ultimoGiorno);
+        if (!ultimoGiorno) checkboxBosco.checked = false;
+        const boscoAttivo = ultimoGiorno && checkboxBosco.checked;
+        if (messaggioBosco) messaggioBosco.classList.toggle("d-none", !boscoAttivo);
+        campoCena.classList.toggle("d-none", !boscoAttivo);
+        campoCena.querySelectorAll("input").forEach((radio) => {
+            radio.disabled = !boscoAttivo;
+            if (!boscoAttivo) radio.checked = false;
+        });
+    }
+
+    partenza.addEventListener("input", aggiorna);
+    partenza.addEventListener("change", aggiorna);
+    checkboxBosco.addEventListener("change", aggiorna);
+    aggiorna();
+
+    return { aggiorna };
+};

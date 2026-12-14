@@ -108,7 +108,10 @@
                         <div class="col-md-6">
                             <label class="form-label" for="pasto_partenza">Pasto partenza</label>
                             <select class="form-select" id="pasto_partenza" name="pasto_partenza">
-                                {% for opzione, etichetta in [("nessuno", "Nessuno"), ("colazione", "Colazione"), ("pranzo", "Pranzo"), ("prima_colazione", "Prima di colazione")] %}
+                                {% if partecipante.pasto_partenza == "nessuno" %}
+                                <option value="nessuno" data-legacy="true" selected hidden>Nessuno (storico)</option>
+                                {% endif %}
+                                {% for opzione, etichetta in [("prima_colazione", "Prima di colazione"), ("colazione", "Colazione"), ("pranzo", "Pranzo"), ("cena", "Cena"), ("dopo_cena", "Dopo cena")] %}
                                 <option value="{{ opzione }}" {% if partecipante.pasto_partenza == opzione %}selected{% endif %}>
                                     {{ etichetta }}
                                 </option>
@@ -118,11 +121,10 @@
                         </div>
                     </div>
 
-                    <div class="form-check mb-2">
+                    <div class="form-check mb-2 campo-bosco-domenica d-none">
                         <input type="checkbox" class="form-check-input" id="flag_bosco_domenica" name="flag_bosco_domenica"
-                               onchange="document.getElementById('blocco-cena-domenica').classList.toggle('d-none', !this.checked)"
                                {% if partecipante.flag_bosco_domenica %}checked{% endif %}>
-                        <label class="form-check-label" for="flag_bosco_domenica">Vorrebbe dormire a Bosco la domenica sera (+1 notte)</label>
+                        <label class="form-check-label" for="flag_bosco_domenica">Resto a Bosco domenica sera per dare una mano a smontare e sistemare lunedì</label>
                     </div>
 
                     <div class="mb-4 {% if not partecipante.flag_bosco_domenica %}d-none{% endif %}" id="blocco-cena-domenica">
@@ -170,6 +172,10 @@
     const checkPrecun = document.getElementById("flag_precun");
     const checkCampoFamiglie = document.getElementById("flag_campo_famiglie");
     const checkCunFest = document.getElementById("flag_cun_fest");
+    const pastoPartenza = document.getElementById("pasto_partenza");
+    const checkboxBoscoDomenica = document.getElementById("flag_bosco_domenica");
+    const campoBoscoDomenica = document.querySelector(".campo-bosco-domenica");
+    const campoCenaDomenica = document.getElementById("blocco-cena-domenica");
     const radioNormale = document.getElementById("modalita_normale");
     const radioPranzo = document.getElementById("modalita_pranzo");
     const hiddenSoloPranzo = document.getElementById("flag_solo_pranzo_cun_hidden");
@@ -189,19 +195,31 @@
         },
     });
     const aggiornaVincoliData = controlloDate.aggiorna;
+    const controlloPartenza = window.creaControlloPartenza({
+        partenza: inputDataPartenza,
+        pasto: pastoPartenza,
+        checkboxBosco: checkboxBoscoDomenica,
+        campoBosco: campoBoscoDomenica,
+        messaggioBosco: null,
+        campoCena: campoCenaDomenica,
+    });
+    function aggiornaDateEPartenza() {
+        aggiornaVincoliData();
+        controlloPartenza.aggiorna();
+    }
     document.querySelector("form").addEventListener("submit", (event) => {
         if (!radioPranzo.checked && !controlloDate.valida()) event.preventDefault();
     });
 
     checkPrecun.addEventListener("change", function () {
         if (checkPrecun.checked) checkCampoFamiglie.checked = false;
-        aggiornaVincoliData();
+        aggiornaDateEPartenza();
     });
     checkCampoFamiglie.addEventListener("change", function () {
         if (checkCampoFamiglie.checked) checkPrecun.checked = false;
-        aggiornaVincoliData();
+        aggiornaDateEPartenza();
     });
-    checkCunFest.addEventListener("change", aggiornaVincoliData);
+    checkCunFest.addEventListener("change", aggiornaDateEPartenza);
 
     function aggiornaModalita() {
         const isPranzoCun = radioPranzo.checked;
@@ -210,7 +228,7 @@
         bloccoEventiNormali.querySelectorAll("input, select").forEach((campo) => {
             campo.disabled = isPranzoCun;
         });
-        if (!isPranzoCun) aggiornaVincoliData();
+        if (!isPranzoCun) aggiornaDateEPartenza();
     }
 
     radioNormale.addEventListener("change", aggiornaModalita);

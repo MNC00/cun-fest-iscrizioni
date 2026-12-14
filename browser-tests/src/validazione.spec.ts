@@ -78,8 +78,18 @@ test("ogni familiare può scegliere indipendentemente la cena della domenica", a
   await page.getByLabel("Nucleo familiare (più persone)").check();
   await page.getByRole("button", { name: "Aggiungi partecipante" }).click();
   const blocchi = page.locator(".partecipante-block");
-  await blocchi.nth(0).getByLabel("Vorrei dormire a Bosco la domenica sera").check();
-  await blocchi.nth(1).getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  for (const blocco of [blocchi.nth(0), blocchi.nth(1)]) {
+    await blocco.getByLabel("CunFest", { exact: true }).check();
+    const partenza = blocco.locator('[data-field="data_partenza"]');
+    const ultimoGiorno = await partenza.getAttribute("max");
+    if (!ultimoGiorno) {
+      throw new Error("La data massima di partenza non è disponibile nell'ambiente di prova.");
+    }
+    await partenza.fill(ultimoGiorno);
+    await blocco.getByLabel(
+      "Resto a Bosco domenica sera per dare una mano a smontare e sistemare lunedì",
+    ).check();
+  }
   await blocchi.nth(0).getByLabel("Al ristorante").check();
   await blocchi.nth(1).getByLabel("Mi organizzo autonomamente").check();
   await expect(blocchi.nth(0).getByLabel("Al ristorante")).toBeChecked();

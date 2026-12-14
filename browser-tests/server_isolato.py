@@ -158,6 +158,22 @@ with database.SessionLocal() as db:
             for evento in ("precun", "campo_famiglie", "cun_fest", "pranzo_cun")
         ],
     ])
+    famiglia_legacy = Famiglia(
+        edizione=edizione,
+        referente_nome="Storico",
+        referente_cognome="Prova",
+        email="storico@example.org",
+    )
+    db.add(Partecipante(
+        famiglia=famiglia_legacy,
+        nome="StoricoNessuno",
+        cognome="Prova",
+        data_arrivo=date(2030, 8, 2),
+        data_partenza=date(2030, 8, 3),
+        pasto_arrivo="colazione",
+        pasto_partenza="nessuno",
+        flag_cun_fest=True,
+    ))
     for nome, evento, stato in (
         ("RicercaAlfa", "cun_fest", "Pagato"),
         ("RicercaBeta", "precun", "Non_pagato"),

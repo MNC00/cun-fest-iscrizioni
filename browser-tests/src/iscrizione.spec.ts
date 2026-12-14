@@ -2,7 +2,15 @@ import { randomUUID } from "node:crypto";
 import type { Locator, Page } from "@playwright/test";
 import { expect, test } from "./fixtures";
 
-async function compilaPartecipante(blocco: Locator, nome: string, evento = "CunFest") {
+const ETICHETTA_PERNOTTAMENTO =
+  "Resto a Bosco domenica sera per dare una mano a smontare e sistemare lunedì";
+
+async function compilaPartecipante(
+  blocco: Locator,
+  nome: string,
+  evento = "CunFest",
+  partenzaUltimoGiorno = false,
+) {
   await blocco.locator('[data-field="nome"]').fill(nome);
   await blocco.locator('[data-field="cognome"]').fill("Prova");
   await blocco.getByLabel(evento, { exact: true }).check();
@@ -15,7 +23,13 @@ async function compilaPartecipante(blocco: Locator, nome: string, evento = "CunF
     throw new Error("Il periodo dell'evento non è disponibile nell'ambiente di prova.");
   }
   await arrivo.fill(primoGiorno);
-  await partenza.fill(primoGiorno);
+  const giornoPartenza = partenzaUltimoGiorno
+    ? await partenza.getAttribute("max")
+    : primoGiorno;
+  if (!giornoPartenza) {
+    throw new Error("La data massima di partenza non è disponibile nell'ambiente di prova.");
+  }
+  await partenza.fill(giornoPartenza);
 }
 
 async function inviaIscrizione(page: Page, numeroPartecipanti: number) {
@@ -39,6 +53,57 @@ test("iscrizione singola", async ({ page }) => {
   await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
   await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
   await inviaIscrizione(page, 1);
+});
+
+test("pasti di partenza e pernottamento dipendono dall'ultimo giorno", async ({ page }) => {
+  await page.goto("/iscriviti");
+  const blocco = page.locator(".partecipante-block").first();
+  await blocco.getByLabel("CunFest", { exact: true }).check();
+
+  const partenza = blocco.locator('[data-field="data_partenza"]');
+  const min = await partenza.getAttribute("min");
+  const max = await partenza.getAttribute("max");
+  if (!min || !max || min >= max) {
+    throw new Error("Il test richiede un periodo isolato con più giorni.");
+  }
+  const giornoPrima = new Date(new Date(`${max}T00:00:00Z`).getTime() - 86400000)
+    .toISOString()
+    .slice(0, 10);
+  const pasto = blocco.locator('[data-field="pasto_partenza"]');
+  const opzioni = pasto.locator("option");
+
+  await expect(opzioni).toHaveText([
+    "Prima di colazione",
+    "Colazione",
+    "Pranzo",
+    "Cena",
+    "Dopo cena",
+  ]);
+  await partenza.fill(giornoPrima);
+  await pasto.selectOption("dopo_cena");
+  await expect(blocco.getByLabel(ETICHETTA_PERNOTTAMENTO)).toBeHidden();
+
+  await partenza.fill(max);
+  await expect(pasto).toHaveValue("pranzo");
+  await expect(opzioni).toHaveText(["Prima di colazione", "Colazione", "Pranzo"]);
+
+  const pernottamento = blocco.getByLabel(ETICHETTA_PERNOTTAMENTO);
+  await expect(pernottamento).toBeVisible();
+  await pernottamento.check();
+  await blocco.getByLabel("Al ristorante").check();
+
+  await partenza.fill(giornoPrima);
+  await expect(pernottamento).toBeHidden();
+  await expect(pernottamento).not.toBeChecked();
+  await expect(blocco.locator('[data-field="flag_cena_ristorante_domenica"][value="true"]'))
+    .not.toBeChecked();
+  await expect(opzioni).toHaveText([
+    "Prima di colazione",
+    "Colazione",
+    "Pranzo",
+    "Cena",
+    "Dopo cena",
+  ]);
 });
 
 for (const avviso of [
@@ -88,22 +153,22 @@ test("scelte della cena indipendenti e associate ai familiari nell'invio", async
   await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
   await page.getByRole("button", { name: "Aggiungi partecipante" }).click();
   const blocchi = page.locator(".partecipante-block");
-  await compilaPartecipante(blocchi.nth(0), "Alfa");
-  await compilaPartecipante(blocchi.nth(1), "Beta");
+  await compilaPartecipante(blocchi.nth(0), "Alfa", "CunFest", true);
+  await compilaPartecipante(blocchi.nth(1), "Beta", "CunFest", true);
   const primo = blocchi.nth(0);
   const secondo = blocchi.nth(1);
-  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
-  await secondo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  await primo.getByLabel(ETICHETTA_PERNOTTAMENTO).check();
+  await secondo.getByLabel(ETICHETTA_PERNOTTAMENTO).check();
   await primo.getByLabel("Al ristorante").check();
   await secondo.getByLabel("Mi organizzo autonomamente").check();
   await primo.getByLabel("Mi organizzo autonomamente").check();
   await expect(primo.getByLabel("Al ristorante")).not.toBeChecked();
   await expect(secondo.getByLabel("Mi organizzo autonomamente")).toBeChecked();
   await primo.getByLabel("Al ristorante").check();
-  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").uncheck();
+  await primo.getByLabel(ETICHETTA_PERNOTTAMENTO).uncheck();
   await expect(primo.locator('[data-field="flag_cena_ristorante_domenica"][value="true"]')).not.toBeChecked();
   await expect(secondo.getByLabel("Mi organizzo autonomamente")).toBeChecked();
-  await primo.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+  await primo.getByLabel(ETICHETTA_PERNOTTAMENTO).check();
   await primo.getByLabel("Al ristorante").check();
 
   const risposta = await inviaIscrizione(page, 2);
@@ -142,8 +207,8 @@ for (const scelta of [
     await page.goto("/iscriviti");
     await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
     const blocco = page.locator(".partecipante-block").first();
-    await compilaPartecipante(blocco, "Alfa");
-    await blocco.getByLabel("Vorrei dormire a Bosco la domenica sera").check();
+    await compilaPartecipante(blocco, "Alfa", "CunFest", true);
+    await blocco.getByLabel(ETICHETTA_PERNOTTAMENTO).check();
     await blocco.getByLabel(scelta.etichetta).check();
     const risposta = await inviaIscrizione(page, 1);
     const dati = risposta.request().postDataJSON() as {
