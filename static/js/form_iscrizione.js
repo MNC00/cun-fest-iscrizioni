@@ -12,6 +12,9 @@ document.addEventListener("DOMContentLoaded", function () {
         const blocchi = container.querySelectorAll(".partecipante-block");
         blocchi.forEach((blocco, idx) => {
             blocco.querySelector(".partecipante-index").textContent = idx + 1;
+            const btnRimuovi = blocco.querySelector(".btn-rimuovi-partecipante");
+            btnRimuovi.classList.toggle("d-none", blocchi.length <= 1);
+            btnRimuovi.disabled = blocchi.length <= 1;
         });
         nessunPartecipanteMsg.classList.toggle("d-none", blocchi.length > 0);
     }
@@ -123,6 +126,9 @@ document.addEventListener("DOMContentLoaded", function () {
         aggiornaModalitaIscrizione();
 
         btnRimuovi.addEventListener("click", function () {
+            if (getTipoIscrizione() === "singola" || container.querySelectorAll(".partecipante-block").length <= 1) {
+                return;
+            }
             blocco.remove();
             aggiornaIndici();
         });
@@ -131,7 +137,9 @@ document.addEventListener("DOMContentLoaded", function () {
         aggiornaIndici();
     }
 
-    btnAggiungi.addEventListener("click", aggiungiPartecipante);
+    btnAggiungi.addEventListener("click", function () {
+        if (getTipoIscrizione() !== "singola") aggiungiPartecipante();
+    });
 
     // Aggiunge un primo partecipante di default
     aggiungiPartecipante();

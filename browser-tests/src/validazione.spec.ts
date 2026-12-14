@@ -11,10 +11,14 @@ test("senza evento le date sono disabilitate", async ({ page }) => {
   await expect(blocco.getByRole("status")).toContainText("Seleziona almeno un evento");
 });
 
-test("senza partecipanti l'invio è bloccato", async ({ page }) => {
-  await page.getByRole("button", { name: "Rimuovi partecipante" }).click();
-  await page.getByRole("button", { name: "Invia iscrizione" }).click();
-  await expect(page.getByRole("alert")).toContainText("Aggiungi almeno un partecipante");
+test("l'ultimo partecipante non può essere rimosso", async ({ page }) => {
+  const blocchi = page.locator(".partecipante-block");
+  const rimuovi = blocchi.first().locator(".btn-rimuovi-partecipante");
+
+  await expect(blocchi).toHaveCount(1);
+  await expect(rimuovi).toBeHidden();
+  await expect(rimuovi).toBeDisabled();
+  await expect(blocchi).toHaveCount(1);
 });
 
 test("senza date l'invio è bloccato", async ({ page }) => {

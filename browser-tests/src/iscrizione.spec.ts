@@ -55,6 +55,54 @@ test("iscrizione singola", async ({ page }) => {
   await inviaIscrizione(page, 1);
 });
 
+test("mostra un partecipante iniziale senza errori JavaScript", async ({ page }) => {
+  const erroriPagina: string[] = [];
+  page.on("pageerror", (errore) => erroriPagina.push(errore.message));
+  await page.route(/\/js\/(?:vincoli_date|form_iscrizione)\.js\?v=(?:1|7)$/, (route) =>
+    route.fulfill({ contentType: "application/javascript", body: "" }),
+  );
+
+  await page.goto("/iscriviti");
+
+  await expect(page.locator(".partecipante-block")).toHaveCount(1);
+  expect(erroriPagina).toEqual([]);
+});
+
+test("aggiunta e rimozione dipendono dal tipo di iscrizione", async ({ page }) => {
+  await page.goto("/iscriviti");
+  const blocchi = page.locator(".partecipante-block");
+  const aggiungi = page.getByRole("button", { name: "Aggiungi partecipante" });
+  const rimuovi = (indice: number) =>
+    blocchi.nth(indice).locator(".btn-rimuovi-partecipante");
+
+  await expect(blocchi).toHaveCount(1);
+  await expect(aggiungi).toBeHidden();
+  await expect(rimuovi(0)).toBeHidden();
+  await expect(rimuovi(0)).toBeDisabled();
+
+  await page.getByLabel("Nucleo familiare (più persone)").check();
+  await expect(aggiungi).toBeVisible();
+  await aggiungi.click();
+  await aggiungi.click();
+  await expect(blocchi).toHaveCount(3);
+
+  await rimuovi(2).click();
+  await expect(blocchi).toHaveCount(2);
+  await rimuovi(1).click();
+  await expect(blocchi).toHaveCount(1);
+  await expect(rimuovi(0)).toBeHidden();
+
+  await page.getByLabel("Aggiungi persone a un nucleo già iscritto").check();
+  await aggiungi.click();
+  await aggiungi.click();
+  await expect(blocchi).toHaveCount(3);
+
+  await page.getByLabel("Iscrizione singola (una sola persona)").check();
+  await expect(blocchi).toHaveCount(1);
+  await expect(aggiungi).toBeHidden();
+  await expect(rimuovi(0)).toBeHidden();
+});
+
 test("pasti di partenza e pernottamento dipendono dall'ultimo giorno", async ({ page }) => {
   await page.goto("/iscriviti");
   const blocco = page.locator(".partecipante-block").first();
