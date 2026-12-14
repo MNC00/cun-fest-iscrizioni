@@ -142,7 +142,7 @@ class AttivazioneConcorrentePostgresTests(unittest.TestCase):
         termina_email = threading.Event()
         payload = IscrizioneFamigliaRequest(
             referente={"nome": "Anna", "cognome": "Esempio", "email": "anna@example.org"},
-            partecipanti=[{"nome": "Anna", "cognome": "Esempio", "flag_solo_pranzo_cun": True}],
+            partecipanti=[{"nome": "Anna", "cognome": "Esempio", "genere": "F", "flag_solo_pranzo_cun": True}],
         )
 
         def email_simulata(**kwargs):
@@ -289,7 +289,7 @@ class AttivazioneConcorrentePostgresTests(unittest.TestCase):
             ).status_code, 303)
         payload = IscrizioneFamigliaRequest(
             referente={"nome": "Giulia", "cognome": "Esempio", "email": "giulia@example.org"},
-            partecipanti=[{"nome": "Giulia", "cognome": "Esempio", "flag_solo_pranzo_cun": True}],
+            partecipanti=[{"nome": "Giulia", "cognome": "Esempio", "genere": "F", "flag_solo_pranzo_cun": True}],
         )
         with (
             patch.object(main, "_contesto_email_partecipante", return_value={}),

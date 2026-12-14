@@ -6,10 +6,12 @@
         </div>
         <nav class="nav" aria-label="Navigazione operatori">
             <a class="nav-link {% if request.url.path == '/dashboard' %}active{% endif %}" href="/dashboard" {% if request.url.path == '/dashboard' %}aria-current="page"{% endif %}>Dashboard</a>
+            <a class="nav-link {% if request.url.path == '/stanze' %}active{% endif %}" href="/stanze" {% if request.url.path == '/stanze' %}aria-current="page"{% endif %}>Stanze</a>
             <a class="nav-link {% if request.url.path == '/pagamenti' %}active{% endif %}" href="/pagamenti" {% if request.url.path == '/pagamenti' %}aria-current="page"{% endif %}>Pagamenti</a>
             <a class="nav-link {% if request.url.path == '/comunicazioni' %}active{% endif %}" href="/comunicazioni" {% if request.url.path == '/comunicazioni' %}aria-current="page"{% endif %}>Comunicazioni</a>
             <a class="nav-link {% if request.url.path == '/report-pasti' %}active{% endif %}" href="/report-pasti" {% if request.url.path == '/report-pasti' %}aria-current="page"{% endif %}>Report pasti</a>
             {% if is_admin_operatore(request) %}
+            <a class="nav-link {% if request.url.path == '/stanze/configurazione' %}active{% endif %}" href="/stanze/configurazione" {% if request.url.path == '/stanze/configurazione' %}aria-current="page"{% endif %}>Strutture</a>
             <a class="nav-link {% if request.url.path == '/configurazione' %}active{% endif %}" href="/configurazione" {% if request.url.path == '/configurazione' %}aria-current="page"{% endif %}>Configurazione</a>
             <a class="nav-link {% if request.url.path == '/edizioni' %}active{% endif %}" href="/edizioni" {% if request.url.path == '/edizioni' %}aria-current="page"{% endif %}>Edizioni</a>
             {% endif %}

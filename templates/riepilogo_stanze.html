@@ -1,0 +1,37 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <style>
+        body { font-family: sans-serif; margin: 2rem; }
+        table { border-collapse: collapse; width: 100%; }
+        th, td { border: 1px solid #777; padding: .3rem; text-align: left; }
+        @media print { .azioni { display: none; } }
+    </style>
+</head>
+<body>
+<h1>Riepilogo sistemazioni {{ edizione.anno }}</h1>
+<p>Questa copia può diventare non aggiornata: verifica sempre i dati nell'area stanze.</p>
+<p>Le sistemazioni da verificare sono elencate separatamente e non sono incluse nel file Excel.</p>
+<div class="azioni">
+    <a href="/stanze">Torna alle stanze</a>
+    <a href="/stanze/riepilogo.xlsx">Scarica Excel</a>
+    <button type="button" onclick="window.print()">Stampa</button>
+</div>
+{% macro tabella(righe, mostra_problemi) %}
+<table>
+    <thead><tr><th>Edificio</th><th>Piano</th><th>Stanza</th><th>Nome</th><th>Cognome</th><th>Arrivo</th><th>Partenza esclusa</th>{% if mostra_problemi %}<th>Da verificare</th>{% endif %}</tr></thead>
+    <tbody>{% for riga in righe %}
+    <tr><td>{{ riga.edificio }}</td><td>{{ riga.piano }}</td><td>{{ riga.stanza }}</td><td>{{ riga.nome }}</td><td>{{ riga.cognome }}</td><td>{{ riga.arrivo }}</td><td>{{ riga.partenza }}</td>{% if mostra_problemi %}<td>{{ riga.problemi | join(", ") }}</td>{% endif %}</tr>
+    {% else %}<tr><td colspan="{{ 8 if mostra_problemi else 7 }}">Nessuna.</td></tr>{% endfor %}</tbody>
+</table>
+{% endmacro %}
+<h2>Sistemazioni regolari</h2>
+{{ tabella(regolari, false) }}
+<h2>Sistemazioni da verificare: non incluse nel file</h2>
+{{ tabella(irregolari, true) }}
+{% if altre_anomalie %}<p>Altre assegnazioni con edizione non coerente da verificare: {{ altre_anomalie }}.</p>{% endif %}
+</body>
+</html>

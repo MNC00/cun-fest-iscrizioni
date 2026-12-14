@@ -30,6 +30,7 @@
             </h2>
 
             <form method="post" action="/modifica-iscrizione/{{ partecipante.id }}">
+                <input type="hidden" name="token_stanze" value="{{ token_stanze }}">
                 <div class="row mb-3">
                     <div class="col-md-6">
                         <label class="form-label">Nome</label>
@@ -152,6 +153,28 @@
                         {% endfor %}
                     </select>
                 </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="genere">Genere</label>
+                    <select class="form-select" id="genere" name="genere">
+                        <option value="mancante" {% if partecipante.genere is none %}selected{% endif %}>Dato non disponibile</option>
+                        <option value="M" {% if partecipante.genere == "M" %}selected{% endif %}>M</option>
+                        <option value="F" {% if partecipante.genere == "F" %}selected{% endif %}>F</option>
+                        <option value="non_indicato" {% if partecipante.genere == "non_indicato" %}selected{% endif %}>Preferisco non indicarlo</option>
+                    </select>
+                </div>
+
+                <div class="mb-3">
+                    <label class="form-label" for="preferenza_stanza">Preferenze di stanza personali</label>
+                    <input type="hidden" name="modifica_preferenza_stanza" value="true">
+                    <textarea class="form-control" id="preferenza_stanza" name="preferenza_stanza" rows="2">{{ partecipante.preferenza_stanza or "" }}</textarea>
+                </div>
+                {% if preferenze_nucleo %}
+                <div class="mb-3">
+                    <div class="form-label">Preferenze di stanza del nucleo</div>
+                    <ul>{% for preferenza in preferenze_nucleo %}<li>{{ preferenza.testo }}</li>{% endfor %}</ul>
+                </div>
+                {% endif %}
 
                 <div class="mb-4">
                     <label class="form-label" for="note">Note</label>

@@ -74,7 +74,10 @@ from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
 from app import auth, database, main
-from app.models import Base, Edizione, Famiglia, Operatore, Pagamento, Partecipante, PeriodoEvento, Tariffa
+from app.models import (
+    Base, EdificioStanze, Edizione, Famiglia, Operatore, Pagamento, Partecipante,
+    PeriodoEvento, PianoStanze, PreferenzaStanzaNucleo, Stanza, Tariffa,
+)
 
 
 @compiles(JSONB, "sqlite")
@@ -115,6 +118,7 @@ def email_simulata(**kwargs):
 main.invia_conferma_nucleo = email_simulata
 main.invia_annullamento = email_simulata
 main.invia_annullamento_nucleo = email_simulata
+main.invia_aggiornamento_prezzo = email_simulata
 
 with database.SessionLocal() as db:
     edizione = Edizione(anno=2030, stato="attiva")
@@ -129,6 +133,12 @@ with database.SessionLocal() as db:
             username="operatore-fittizio",
             password_hash=auth.hash_password("accesso-fittizio"),
             attivo=True,
+        ),
+        Operatore(
+            username="admin-fittizio",
+            password_hash=auth.hash_password("accesso-fittizio"),
+            attivo=True,
+            is_admin=True,
         ),
         Partecipante(
             famiglia=famiglia,
@@ -174,6 +184,56 @@ with database.SessionLocal() as db:
         pasto_partenza="nessuno",
         flag_cun_fest=True,
     ))
+    famiglia_stanza = Famiglia(
+        edizione=edizione,
+        referente_nome="Stanza",
+        referente_cognome="Prova",
+        email="stanza@example.org",
+    )
+    db.add_all([
+        Partecipante(
+            famiglia=famiglia_stanza,
+            nome="StanzaLegacy",
+            cognome="Prova",
+            data_arrivo=date(2030, 8, 2),
+            data_partenza=date(2030, 8, 3),
+            pasto_arrivo="colazione",
+            pasto_partenza="pranzo",
+            flag_cun_fest=True,
+            note="Nota precedente fittizia",
+            preferenza_stanza="Preferenza personale fittizia",
+        ),
+        PreferenzaStanzaNucleo(famiglia=famiglia_stanza, testo="Preferenza comune fittizia"),
+    ])
+    nucleo_camere = Famiglia(
+        edizione=edizione, referente_nome="NucleoCamere", referente_cognome="Prova",
+        email="nucleocamere@example.org",
+    )
+    singolo_camera = Famiglia(
+        edizione=edizione, referente_nome="SingoloCamera", referente_cognome="Prova",
+        email="singolocamera@example.org",
+    )
+    piano_camere = PianoStanze(edificio=EdificioStanze(edizione=edizione, nome="Alloggio fittizio"), nome="Primo")
+    db.add_all([
+        Partecipante(
+            famiglia=nucleo_camere, nome="CamereAlfa", cognome="Prova", genere="M",
+            data_nascita=date(2005, 1, 1), data_arrivo=date(2030, 8, 2), data_partenza=date(2030, 8, 4),
+            flag_cun_fest=True, stato_iscrizione="Attiva", note="Forse vicino a qualcosa?",
+            preferenza_stanza="Qualunque, oppure no.",
+        ),
+        Partecipante(
+            famiglia=nucleo_camere, nome="CamereBeta", cognome="Prova", genere="F",
+            data_nascita=date(2006, 1, 1), data_arrivo=date(2030, 8, 2), data_partenza=date(2030, 8, 4),
+            flag_cun_fest=True, stato_iscrizione="Attiva",
+        ),
+        Partecipante(
+            famiglia=singolo_camera, nome="CamereGamma", cognome="Prova", genere="F",
+            data_nascita=date(2004, 1, 1), data_arrivo=date(2030, 8, 2), data_partenza=date(2030, 8, 4),
+            flag_cun_fest=True, stato_iscrizione="Attiva",
+        ),
+        Stanza(piano=piano_camere, nome="Test101", capienza=3, zona_giovani=True),
+        PreferenzaStanzaNucleo(famiglia=nucleo_camere, testo="Preferenza camere fittizia"),
+    ])
     for nome, evento, stato in (
         ("RicercaAlfa", "cun_fest", "Pagato"),
         ("RicercaBeta", "precun", "Non_pagato"),
@@ -234,6 +294,16 @@ def partecipante_di_prova(partecipante_id: int):
         return {
             "nome": partecipante.nome,
             "flag_cena_ristorante_domenica": partecipante.flag_cena_ristorante_domenica,
+        }
+
+
+@main.app.get("/__test/conteggi-iscrizioni")
+def conteggi_iscrizioni_di_prova():
+    with database.SessionLocal() as db:
+        return {
+            "nuclei": db.query(Famiglia).count(),
+            "partecipanti": db.query(Partecipante).count(),
+            "preferenze": db.query(PreferenzaStanzaNucleo).count(),
         }
 
 

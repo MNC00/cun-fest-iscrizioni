@@ -102,9 +102,58 @@ connessione e riapre il database temporaneo: verifica che il pagamento
 precedente sia integro e non compaiano modifiche parziali. Non è una prova
 di ripristino da backup né di recupero del database online.
 
-Ultima esecuzione isolata: 13 prove Python riuscite; controllo dei tipi
+Una precedente esecuzione isolata: 13 prove Python riuscite; controllo dei tipi
 riuscito; 35 prove browser riuscite. Le prove non dimostrano l'invio reale
 delle email, un sistema automatico di allerta o il recupero del sito pubblico.
+
+## Verifiche della gestione stanze
+
+Il runner Python usa SQLite in memoria, disabilita `.env` e blocca rete e
+processi tramite le API Python. Con dati inventati e servizi simulati:
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_gestione_stanze_*.py'
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_edizioni_iscrizioni.py'
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_signup_flow.py'
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_pasti_pagamenti_recupero.py'
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_eliminazione_edizioni.py'
+```
+
+Risultati rispettivamente: 28, 11, 11, 14 e 19 prove riuscite. Nel primo
+comando la prova PostgreSQL è saltata perché viene eseguita separatamente.
+Gli errori email e Storage mostrati durante alcune prove sono simulati.
+
+Con il server isolato e le variabili indicate sopra:
+
+```powershell
+npm run build --prefix .\browser-tests
+npm test --prefix .\browser-tests -- 'gestione_stanze.spec.ts|annullamento.spec.ts|modifica_iscrizione.spec.ts|iscrizione.spec.ts'
+```
+
+Controllo dei tipi e 30 prove browser riusciti. La stampa è verificata come
+apertura della vista e invocazione simulata del comando: non è stata usata una
+stampante. I test su SQLite non dimostrano il comportamento concorrente di
+PostgreSQL.
+
+La prova concorrente separata è stata eseguita su un container PostgreSQL 16
+temporaneo, vuoto e accessibile su `127.0.0.1`, con credenziali e dati
+inventati. Il runner disabilita `.env`, pulisce le variabili ereditate, blocca
+le connessioni tramite le API Python e i processi esterni; il driver nativo
+PostgreSQL si collega alla porta locale indicata. Non è una sandbox di
+sistema: la rete Docker utilizzata può consentire traffico in uscita.
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_stanze_postgres_isolato.py <porta>
+```
+
+Il comando va usato esclusivamente con un database di prova dedicato e vuoto,
+configurato con l'utente e il database fittizi previsti nel test; crea tabelle
+e dati e non è adatto a database esistenti o di produzione.
+È riuscita una prova che esercita le funzioni dell'app con due transazioni:
+ultimo posto, indisponibilità sopravvenuta, conferma obsoleta e attivazione
+dell'edizione in entrambi gli ordini. Ogni scenario controlla che una
+transazione sia effettivamente in attesa di un blocco. I risultati non
+garantiscono il comportamento dell'installazione online.
 
 ## Prova di traffico locale
 

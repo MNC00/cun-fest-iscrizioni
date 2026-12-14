@@ -21,6 +21,7 @@ async function compilaPartecipante(
 ) {
   await blocco.locator('[data-field="nome"]').fill(nome);
   await blocco.locator('[data-field="cognome"]').fill("Prova");
+  await blocco.locator('[data-field="genere"]').selectOption("non_indicato");
   await blocco.getByLabel(evento, { exact: true }).check();
 
   const arrivo = blocco.locator('[data-field="data_arrivo"]');
@@ -298,20 +299,102 @@ test("iscrizione al solo pranzo", async ({ page }) => {
   const blocco = page.locator(".partecipante-block").first();
   await blocco.locator('[data-field="nome"]').fill("Alfa");
   await blocco.locator('[data-field="cognome"]').fill("Prova");
+  await blocco.locator('[data-field="genere"]').selectOption("non_indicato");
   await blocco.getByLabel("Solo pranzo CUN", { exact: true }).check();
   await inviaIscrizione(page, 1);
+});
+
+test("preferenze e genere restano distinti per nucleo e partecipante", async ({ page }) => {
+  await page.goto("/iscriviti");
+  await page.getByLabel("Nucleo familiare (più persone)").check();
+  await page.locator('[name="referente_nome"]').fill("Referente");
+  await page.locator('[name="referente_cognome"]').fill("Prova");
+  await page.locator('[name="referente_email"]').fill(`prova-${randomUUID()}@example.org`);
+  await expect(page.getByText("Non serve indicare che i membri del nucleo")).toBeVisible();
+  await page.getByLabel("Preferenze di stanza del nucleo (facoltativo)").fill("Richiesta comune");
+  await page.getByRole("button", { name: "Aggiungi partecipante" }).click();
+  const blocchi = page.locator(".partecipante-block");
+  await compilaPartecipante(blocchi.nth(0), "Alfa");
+  await compilaPartecipante(blocchi.nth(1), "Beta");
+  await blocchi.nth(0).locator('[data-field="genere"]').selectOption("F");
+  await blocchi.nth(1).locator('[data-field="genere"]').selectOption("M");
+  await blocchi.nth(0).getByLabel("Preferenze di stanza personali (facoltativo)").fill("Richiesta individuale");
+  const risposta = await inviaIscrizione(page, 2);
+  const dati = risposta.request().postDataJSON() as {
+    preferenza_stanza_nucleo: string;
+    partecipanti: Array<{ genere: string; preferenza_stanza: string | null }>;
+  };
+  expect(dati.preferenza_stanza_nucleo).toBe("Richiesta comune");
+  expect(dati.partecipanti.map(({ genere, preferenza_stanza }) => ({ genere, preferenza_stanza }))).toEqual([
+    { genere: "F", preferenza_stanza: "Richiesta individuale" },
+    { genere: "M", preferenza_stanza: null },
+  ]);
+});
+
+test("il genere è obbligatorio per ciascun partecipante", async ({ page }) => {
+  await page.goto("/iscriviti");
+  const email = `prova-${randomUUID()}@example.org`;
+  await page.locator('[name="referente_email"]').fill(email);
+  const blocco = page.locator(".partecipante-block").first();
+  await compilaPartecipante(blocco, "Alfa");
+  await blocco.locator('[data-field="genere"]').selectOption("");
+  await page.getByRole("button", { name: "Invia iscrizione" }).click();
+  await expect(page.getByRole("alert")).toContainText("Seleziona il genere");
+
+  await blocco.locator('[data-field="genere"]').selectOption("non_indicato");
+  await inviaIscrizione(page, 1);
+  const risultato = await page.evaluate(async (emailNucleo) => {
+    const conteggi = async () => {
+      const risposta = await fetch("/__test/conteggi-iscrizioni");
+      if (!risposta.ok) throw new Error("Impossibile leggere i conteggi fittizi.");
+      return risposta.json();
+    };
+    const iniziali = await conteggi();
+    const errori = [];
+    for (const estensione of [false, true]) {
+      for (const genere of [undefined, "altro"]) {
+        const risposta = await fetch("/iscriviti", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            ...(estensione
+              ? { famiglia_esistente_email: emailNucleo }
+              : { referente: { nome: "Prova", cognome: "Prova", email: "prova@example.org" } }),
+            preferenza_stanza_nucleo: "Richiesta fittizia",
+            partecipanti: [
+              { nome: "Alfa", cognome: "Prova", genere: "F", flag_solo_pranzo_cun: true },
+              { nome: "Beta", cognome: "Prova", genere, flag_solo_pranzo_cun: true },
+            ],
+          }),
+        });
+        const corpo = await risposta.json();
+        errori.push({ status: risposta.status, loc: corpo.detail[0].loc });
+      }
+    }
+    return { iniziali, finali: await conteggi(), errori };
+  }, email);
+  expect(risultato.finali).toEqual(risultato.iniziali);
+  for (const errore of risultato.errori) {
+    expect(errore).toEqual({ status: 422, loc: ["body", "partecipanti", 1, "genere"] });
+  }
 });
 
 test("aggiunge una persona a un nucleo già iscritto", async ({ page }) => {
   const email = `prova-${randomUUID()}@example.org`;
   await page.goto("/iscriviti");
+  await page.getByLabel("Nucleo familiare (più persone)").check();
+  await page.locator('[name="referente_nome"]').fill("Referente");
+  await page.locator('[name="referente_cognome"]').fill("Prova");
   await page.locator('[name="referente_email"]').fill(email);
   await compilaPartecipante(page.locator(".partecipante-block").first(), "Alfa");
+  await page.getByLabel("Preferenze di stanza del nucleo (facoltativo)").fill("Richiesta precedente fittizia");
   const prima = await inviaIscrizione(page, 1);
   const famigliaIniziale = await prima.json() as { famiglia_id: number };
 
   await page.getByLabel("Aggiungi persone a un nucleo già iscritto").check();
   await page.locator('[name="famiglia_esistente_email"]').fill(email.toUpperCase());
+  await expect(page.getByLabel("Preferenze di stanza del nucleo (facoltativo)")).toHaveValue("");
+  await expect(page.getByText("Richiesta precedente fittizia")).toHaveCount(0);
   await compilaPartecipante(page.locator(".partecipante-block").first(), "Beta");
   const seconda = await inviaIscrizione(page, 1);
   const famigliaEstesa = await seconda.json() as { famiglia_id: number };

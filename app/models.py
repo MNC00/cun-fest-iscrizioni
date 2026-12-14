@@ -106,6 +106,8 @@ class Partecipante(Base):
     famiglia_id = Column(Integer, ForeignKey("famiglie.id", ondelete="CASCADE"))
     nome = Column(String, nullable=False)
     cognome = Column(String, nullable=False)
+    genere = Column(String)
+    preferenza_stanza = Column(Text)
     data_nascita = Column(Date)
     luogo_nascita = Column(String)
     zona_provenienza = Column(String)
@@ -136,7 +138,129 @@ class Partecipante(Base):
             "stato_iscrizione IN (" + ", ".join(f"'{s}'" for s in STATI_ISCRIZIONE) + ")",
             name="ck_partecipanti_stato_iscrizione",
         ),
+        CheckConstraint(
+            "genere IS NULL OR genere IN ('M', 'F', 'non_indicato')",
+            name="ck_partecipanti_genere",
+        ),
     )
+
+
+class PreferenzaStanzaNucleo(Base):
+    __tablename__ = "preferenze_stanza_nucleo"
+
+    id = Column(Integer, primary_key=True)
+    famiglia_id = Column(Integer, ForeignKey("famiglie.id", ondelete="CASCADE"), nullable=False, index=True)
+    testo = Column(Text, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    famiglia = relationship("Famiglia")
+
+
+class EdificioStanze(Base):
+    __tablename__ = "edifici_stanze"
+
+    id = Column(Integer, primary_key=True)
+    edizione_id = Column(Integer, ForeignKey("edizioni.id"), nullable=False, index=True)
+    nome = Column(String, nullable=False)
+    indisponibile = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    zona_giovani = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+
+    edizione = relationship("Edizione")
+    piani = relationship("PianoStanze", back_populates="edificio")
+
+    __table_args__ = (
+        UniqueConstraint("edizione_id", "nome", name="uq_edifici_stanze_edizione_nome"),
+        CheckConstraint("length(trim(nome)) > 0", name="ck_edifici_stanze_nome"),
+    )
+
+
+class PianoStanze(Base):
+    __tablename__ = "piani_stanze"
+
+    id = Column(Integer, primary_key=True)
+    edificio_id = Column(Integer, ForeignKey("edifici_stanze.id"), nullable=False, index=True)
+    nome = Column(String, nullable=False)
+    indisponibile = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    zona_giovani = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+
+    edificio = relationship("EdificioStanze", back_populates="piani")
+    stanze = relationship("Stanza", back_populates="piano")
+
+    __table_args__ = (
+        UniqueConstraint("edificio_id", "nome", name="uq_piani_stanze_edificio_nome"),
+        CheckConstraint("length(trim(nome)) > 0", name="ck_piani_stanze_nome"),
+    )
+
+
+class Stanza(Base):
+    __tablename__ = "stanze"
+
+    id = Column(Integer, primary_key=True)
+    piano_id = Column(Integer, ForeignKey("piani_stanze.id"), nullable=False, index=True)
+    nome = Column(String, nullable=False)
+    capienza = Column(Integer, nullable=False)
+    indisponibile = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    zona_giovani = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+
+    piano = relationship("PianoStanze", back_populates="stanze")
+
+    __table_args__ = (
+        UniqueConstraint("piano_id", "nome", name="uq_stanze_piano_nome"),
+        CheckConstraint("length(trim(nome)) > 0", name="ck_stanze_nome"),
+        CheckConstraint("capienza > 0", name="ck_stanze_capienza"),
+    )
+
+
+class IndisponibilitaStanze(Base):
+    __tablename__ = "indisponibilita_stanze"
+
+    id = Column(Integer, primary_key=True)
+    edificio_id = Column(Integer, ForeignKey("edifici_stanze.id"), index=True)
+    piano_id = Column(Integer, ForeignKey("piani_stanze.id"), index=True)
+    stanza_id = Column(Integer, ForeignKey("stanze.id"), index=True)
+    notte = Column(Date, nullable=False)
+
+    edificio = relationship("EdificioStanze")
+    piano = relationship("PianoStanze")
+    stanza = relationship("Stanza")
+
+    __table_args__ = (
+        CheckConstraint(
+            "(CASE WHEN edificio_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN piano_id IS NULL THEN 0 ELSE 1 END + "
+            "CASE WHEN stanza_id IS NULL THEN 0 ELSE 1 END) = 1",
+            name="ck_indisponibilita_stanze_destinazione",
+        ),
+        UniqueConstraint("edificio_id", "notte", name="uq_indisponibilita_edificio_notte"),
+        UniqueConstraint("piano_id", "notte", name="uq_indisponibilita_piano_notte"),
+        UniqueConstraint("stanza_id", "notte", name="uq_indisponibilita_stanza_notte"),
+    )
+
+
+class AssegnazioneStanza(Base):
+    __tablename__ = "assegnazioni_stanza"
+
+    id = Column(Integer, primary_key=True)
+    partecipante_id = Column(Integer, ForeignKey("partecipanti.id", ondelete="CASCADE"), nullable=False, index=True)
+    stanza_id = Column(Integer, ForeignKey("stanze.id"), nullable=False, index=True)
+    notte = Column(Date, nullable=False)
+
+    partecipante = relationship("Partecipante")
+    stanza = relationship("Stanza")
+
+    __table_args__ = (
+        UniqueConstraint("partecipante_id", "notte", name="uq_assegnazioni_partecipante_notte"),
+        Index("ix_assegnazioni_stanza_notte", "stanza_id", "notte"),
+    )
+
+
+class SistemazionePartecipante(Base):
+    __tablename__ = "sistemazioni_partecipante"
+
+    partecipante_id = Column(Integer, ForeignKey("partecipanti.id", ondelete="CASCADE"), primary_key=True)
+    dorme_altrove = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+
+    partecipante = relationship("Partecipante")
 
 
 class Pagamento(Base):

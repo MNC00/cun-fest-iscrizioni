@@ -1,5 +1,6 @@
 import os
 import unittest
+from datetime import date
 from unittest.mock import patch
 
 import httpx
@@ -17,9 +18,11 @@ from app.eliminazione_edizioni import (
     inventario_edizione, prepara_cancellazione, risolvi_cancellazione,
 )
 from app.models import (
-    CancellazioneEdizione, CancellazioneFile, Edizione, Famiglia, LogEvento,
+    AssegnazioneStanza, CancellazioneEdizione, CancellazioneFile, EdificioStanze,
+    Edizione, Famiglia, IndisponibilitaStanze, LogEvento,
     OperazioneEdizione, Operatore, Pagamento, Partecipante, PeriodoEvento,
-    RicevutaPagamento, RicevutaPartecipante, Tariffa,
+    PianoStanze, PreferenzaStanzaNucleo, RicevutaPagamento, RicevutaPartecipante,
+    SistemazionePartecipante, Stanza, Tariffa,
 )
 from app.storage_service import StorageServiceError
 
@@ -53,6 +56,8 @@ class InventarioEdizioneTests(unittest.TestCase):
             Edizione, Famiglia, OperazioneEdizione, Partecipante, Pagamento,
             PeriodoEvento, Tariffa, RicevutaPagamento, RicevutaPartecipante,
             LogEvento, Operatore, CancellazioneEdizione, CancellazioneFile,
+            PreferenzaStanzaNucleo, EdificioStanze, PianoStanze, Stanza,
+            IndisponibilitaStanze, AssegnazioneStanza, SistemazionePartecipante,
         ):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
@@ -133,6 +138,67 @@ class InventarioEdizioneTests(unittest.TestCase):
         self.db.flush()
         with self.assertRaises(InventarioNonValidoError):
             inventario_edizione(self.db, self.chiusa.id)
+
+    def test_blocca_assegnazioni_tra_edizioni(self):
+        edificio = EdificioStanze(edizione=self.chiusa, nome="A")
+        stanza = Stanza(piano=PianoStanze(edificio=edificio, nome="1"), nome="101", capienza=2)
+        self.db.add(AssegnazioneStanza(
+            partecipante=self.altro_partecipante, stanza=stanza, notte=date(2026, 8, 1)
+        ))
+        self.db.flush()
+        with self.assertRaises(InventarioNonValidoError):
+            inventario_edizione(self.db, self.chiusa.id)
+
+    def test_cancellazione_selettiva_dei_dati_stanze(self):
+        edificio = EdificioStanze(edizione=self.chiusa, nome="A")
+        piano = PianoStanze(edificio=edificio, nome="1")
+        stanza = Stanza(piano=piano, nome="101", capienza=2)
+        altro_edificio = EdificioStanze(edizione=self.altra, nome="A")
+        altra_stanza = Stanza(piano=PianoStanze(edificio=altro_edificio, nome="1"), nome="101", capienza=2)
+        self.db.add_all([
+            AssegnazioneStanza(partecipante=self.partecipante, stanza=stanza, notte=date(2026, 8, 1)),
+            AssegnazioneStanza(partecipante=self.altro_partecipante, stanza=altra_stanza, notte=date(2027, 8, 1)),
+            IndisponibilitaStanze(piano=piano, notte=date(2026, 8, 2)),
+            IndisponibilitaStanze(stanza=altra_stanza, notte=date(2027, 8, 2)),
+            SistemazionePartecipante(partecipante=self.partecipante, dorme_altrove=True),
+            SistemazionePartecipante(partecipante=self.altro_partecipante, dorme_altrove=True),
+            PreferenzaStanzaNucleo(famiglia=self.famiglia, testo="Richiesta fittizia"),
+            PreferenzaStanzaNucleo(famiglia=self.altra_famiglia, testo="Altra richiesta fittizia"),
+        ])
+        self.db.commit()
+        edizione_id, altra_stanza_id = self.chiusa.id, altra_stanza.id
+        inventario = inventario_edizione(self.db, edizione_id)
+        self.assertEqual(len(inventario.assegnazioni), 1)
+        self.assertEqual(len(inventario.indisponibilita), 1)
+        self.assertEqual(len(inventario.preferenze_stanza), 1)
+        html = main.edizioni_cancellazione_pagina(edizione_id, richiesta("admin-fittizio"), self.db).body.decode()
+        self.assertIn("Edifici: 1", html)
+        self.assertIn("assegnazioni: 1", html)
+        self.assertIn("preferenze comuni: 1", html)
+        with (
+            patch("app.eliminazione_edizioni.verifica_storage_edizione", return_value="configurazione-fittizia"),
+            patch("app.eliminazione_edizioni.elimina_file_edizione"),
+        ):
+            prepara_cancellazione(self.db, edizione_id, "admin-fittizio")
+            self.assertTrue(esegui_cancellazione(self.db, edizione_id, "admin-fittizio"))
+        self.db.expire_all()
+        self.assertIsNone(self.db.get(Edizione, edizione_id))
+        self.assertIsNotNone(self.db.get(Stanza, altra_stanza_id))
+        for modello in (AssegnazioneStanza, IndisponibilitaStanze, SistemazionePartecipante, PreferenzaStanzaNucleo):
+            self.assertEqual(self.db.query(modello).count(), 1)
+
+    def test_nuovi_dati_stanze_cambiano_impronta_della_cancellazione(self):
+        edizione_id = self.chiusa.id
+        with (
+            patch("app.eliminazione_edizioni.verifica_storage_edizione", return_value="configurazione-fittizia"),
+            patch("app.eliminazione_edizioni.elimina_file_edizione") as elimina,
+        ):
+            prepara_cancellazione(self.db, edizione_id, "admin-fittizio")
+            self.db.add(PreferenzaStanzaNucleo(famiglia=self.famiglia, testo="Richiesta fittizia"))
+            self.db.commit()
+            with self.assertRaises(CancellazioneNonDisponibileError):
+                esegui_cancellazione(self.db, edizione_id, "admin-fittizio")
+            elimina.assert_not_called()
 
     def test_blocca_percorsi_ambigui(self):
         for percorso in ("../altra", "/assoluto", "cartella/%2e%2e/file", "file?altro=1", "file\\altro"):

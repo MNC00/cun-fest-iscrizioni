@@ -37,6 +37,60 @@ Non è usato un ORM migration tool: le modifiche di schema sono script SQL in `s
 **Iscrizione** (`POST /iscriviti`)
 Crea `Famiglia` + `Partecipante`(i), poi calcola i prezzi applicabili e riallinea i pagamenti. Un errore tariffario per un partecipante non annulla l'iscrizione del nucleo; viene comunicato nel riepilogo. Invia una sola email per invio, con tutti i partecipanti e i rispettivi importi disponibili.
 
+Per ogni nuovo elemento di `partecipanti` il campo `genere` è obbligatorio e
+accetta `M`, `F` o `non_indicato`, anche quando si usa
+`famiglia_esistente_email`. Un valore assente o diverso viene rifiutato con
+HTTP 422 prima di salvare l'invio. `preferenza_stanza` su ogni partecipante e
+`preferenza_stanza_nucleo` sulla richiesta sono facoltativi. Una nuova
+preferenza comune viene aggiunta alle precedenti; queste non sono mostrate nel
+modulo pubblico di estensione.
+
+Le iscrizioni precedenti possono mantenere `genere` nullo. La pagina di
+modifica consente agli operatori attivi di consultare le richieste comuni e di
+modificare genere e preferenza personale senza perdere le note esistenti.
+La gestione delle stanze è in sviluppo: per uno schema esistente consultare
+[la guida alla migrazione](sql/GUIDA_MIGRAZIONE_STANZE.md), senza applicarla
+ai sistemi reali o distribuire il codice senza conferma.
+
+**Configurazione strutture** (`/stanze/configurazione`)
+Un amministratore attivo può creare e aggiornare edifici, piani e stanze
+dell'edizione attiva, indicando capienza positiva, zona giovani e
+indisponibilità per l'intero evento. Per un intervallo seleziona la prima e
+l'ultima notte inclusa e sceglie se aggiungere o rimuovere l'indisponibilità
+del livello selezionato. Gli intervalli devono rientrare nelle date dei periodi
+configurati per l'edizione. La disponibilità mostrata per una stanza considera
+anche le indisponibilità del piano e dell'edificio: rimuovere un intervallo
+dalla stanza non annulla quelli dei livelli superiori.
+
+La configurazione appartiene all'edizione attiva: verificare ogni anno con il
+custode strutture, capienze e disponibilità. Non sono previste applicazioni di
+migrazioni o modifiche ai sistemi reali senza conferma esplicita.
+
+**Gestione sistemazioni** (`/stanze`)
+Gli operatori attivi possono cercare persone, consultare la mappa per notte e
+valutare le proposte per nucleo. Le proposte non salvano nulla finché non
+vengono selezionate; la condivisione segnalata richiede conferma esplicita.
+È possibile assegnare manualmente una persona o spostarla selezionando
+l'opzione apposita. Arrivo è incluso e partenza esclusa.
+
+Indisponibilità, capienza ridotta, cambi di date, annullamenti e indicazione
+«dorme altrove» non cancellano le assegnazioni: le notti incoerenti restano
+visibili come da verificare. L'operatore può spostare le notti compatibili o
+rimuovere esplicitamente una singola notte; la rimozione non cambia
+l'iscrizione né le altre notti. Il pernottamento per lo smontaggio va
+concordato separatamente.
+
+Il riepilogo stampabile e l'Excel riportano i soli dati di sistemazione;
+le assegnazioni da verificare sono mostrate separatamente nel riepilogo e
+omesse dall'Excel. I file e le stampe contengono dati personali: proteggerli,
+limitarne la diffusione e verificare che siano aggiornati. Possono diventare
+obsoleti e l'app non può cancellare le copie già scaricate o stampate.
+Le scritture sulle stanze bloccano l'edizione attiva; anche modifica e
+annullamento delle iscrizioni richiedono il blocco dell'edizione prima di
+intervenire sui partecipanti. Le prove con due transazioni su PostgreSQL
+temporaneo verificano capacità, disponibilità, conferme e cambio edizione;
+non verificano il database online.
+
 **Calcolo prezzo** (`calcola_prezzo_partecipante`, in `calcolo.py`)
 Da date arrivo/partenza + pasti dovuti + tariffa attiva della fascia → `prezzo_lordo`, sconto età, `prezzo_netto`. Applica il tetto di spesa della fascia. Scrive un `LogEvento` e fa il commit. Ogni chiamata è seguita da `sincronizza_pagamento()` per allineare l'importo dovuto.
 

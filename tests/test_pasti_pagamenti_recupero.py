@@ -12,11 +12,13 @@ from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.orm import Session
 
 from app import auth, calcolo, main, pagamenti
+from app.gestione_stanze import applica_assegnazioni, quadro_sistemazioni, suggerimenti_nucleo
 from app.models import (
-    Edizione, Famiglia, LogEvento, OperazioneEdizione, Pagamento, Partecipante,
-    PeriodoEvento, Tariffa,
+    AssegnazioneStanza, EdificioStanze, Edizione, Famiglia, IndisponibilitaStanze,
+    LogEvento, OperazioneEdizione, Pagamento, Partecipante, PeriodoEvento, PianoStanze,
+    PreferenzaStanzaNucleo, SistemazionePartecipante, Stanza, Tariffa,
 )
-from app.schemas import IscrizioneFamigliaRequest
+from app.schemas import IscrizioneFamigliaRequest, RichiestaAssegnazioniStanze
 
 
 @compiles(JSONB, "sqlite")
@@ -100,6 +102,33 @@ class PrezziPastiTests(unittest.TestCase):
         self.db.commit()
         self.db.expire_all()
         self.assertEqual(float(self.db.get(Partecipante, persona.id).prezzo_netto), 129)
+
+    def test_smontaggio_separato_dalle_stanze_non_altera_tariffa(self):
+        for modello in (EdificioStanze, PianoStanze, Stanza, IndisponibilitaStanze,
+                        AssegnazioneStanza, SistemazionePartecipante, PreferenzaStanzaNucleo):
+            modello.__table__.create(self.engine)
+        persona = self.partecipante(
+            data_arrivo=date(2030, 8, 3), data_partenza=date(2030, 8, 5),
+            flag_cun_fest=True, flag_bosco_domenica=True,
+        )
+        stanza = Stanza(
+            piano=PianoStanze(edificio=EdificioStanze(edizione=self.edizione, nome="Alfa"), nome="1"),
+            nome="101", capienza=1,
+        )
+        self.db.add(stanza)
+        self.db.commit()
+        prima = calcolo.calcola_prezzo_partecipante(persona, self.db)
+        quadro = quadro_sistemazioni(self.db, self.edizione.id, None)
+        proposta = suggerimenti_nucleo(quadro, self.famiglia.id)["alternative"][0]
+        self.assertEqual(proposta["intervalli"][0]["partenza"], "2030-08-05")
+        applica_assegnazioni(
+            self.db, self.edizione.id, "operatore-fittizio",
+            RichiestaAssegnazioniStanze(token="fittizio", intervalli=proposta["intervalli"]),
+        )
+        notti = [r.notte for r in self.db.query(AssegnazioneStanza).order_by(AssegnazioneStanza.notte)]
+        self.assertEqual(notti, [date(2030, 8, 3), date(2030, 8, 4)])
+        dopo = calcolo.calcola_prezzo_partecipante(persona, self.db)
+        self.assertEqual((prima["notti"], prima["prezzo_netto"]), (dopo["notti"], dopo["prezzo_netto"]))
 
     def test_fascia_specifica_e_tariffa_base(self):
         self.db.add(Tariffa(edizione=self.edizione, tipo_evento="pranzo_cun",
@@ -224,7 +253,7 @@ class PrezziPastiTests(unittest.TestCase):
         return IscrizioneFamigliaRequest(
             referente={"nome": "Nuova", "cognome": "Prova", "email": "nuova@example.org"},
             partecipanti=[{
-                "nome": "Nuova", "cognome": "Prova",
+                "nome": "Nuova", "cognome": "Prova", "genere": "F",
                 "data_arrivo": date(2030, 8, 3), "data_partenza": date(2030, 8, 3),
                 "pasto_arrivo": "pranzo", "pasto_partenza": "pranzo",
                 f"flag_{evento}": True,

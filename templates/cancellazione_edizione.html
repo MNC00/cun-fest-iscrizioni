@@ -26,6 +26,11 @@
             {% if inventario %}
             <p>Nuclei: {{ inventario.famiglie|length }}; partecipanti: {{ inventario.partecipanti|length }};
                pagamenti: {{ inventario.pagamenti|length }}; ricevute: {{ inventario.ricevute|length }}.</p>
+            <p>Edifici: {{ inventario.edifici|length }}; piani: {{ inventario.piani|length }};
+               stanze: {{ inventario.stanze|length }}; assegnazioni: {{ inventario.assegnazioni|length }};
+               indisponibilità: {{ inventario.indisponibilita|length }};
+               preferenze comuni: {{ inventario.preferenze_stanza|length }};
+               indicazioni di pernottamento altrove: {{ inventario.sistemazioni|length }}.</p>
             {% endif %}
             {% if errore %}<div class="alert alert-warning">{{ errore }}</div>{% endif %}
             {% if procedura %}

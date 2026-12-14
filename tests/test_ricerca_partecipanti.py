@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from app import main
 from app.auth import SESSION_COOKIE_NAME, create_session_token
 from app.export_pernottanti import seleziona_pernottanti
-from app.models import Edizione, Famiglia, Operatore, Pagamento, Partecipante, PeriodoEvento
+from app.models import Edizione, Famiglia, Operatore, Pagamento, Partecipante, PeriodoEvento, PreferenzaStanzaNucleo
 from app.ricerca_partecipanti import (
     FiltriNonValidi,
     FiltriRicerca,
@@ -32,7 +32,7 @@ def esegui_senza_rete(coroutine):
 class RicercaPartecipantiTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")
-        for modello in (Edizione, Famiglia, Partecipante, Pagamento, Operatore, PeriodoEvento):
+        for modello in (Edizione, Famiglia, Partecipante, Pagamento, Operatore, PeriodoEvento, PreferenzaStanzaNucleo):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.engine.dispose)
@@ -203,6 +203,16 @@ class RicercaPartecipantiTests(unittest.TestCase):
         self.assertIn("referente: Ada Esempio", html)
         self.assertNotIn(f"famiglia #{self.prima.famiglia_id}", html)
         self.assertIn(f'action="/modifica-iscrizione/{self.prima.id}"', html)
+
+    def test_modifica_e_preferenze_non_accessibili_a_operatore_revocato(self):
+        richiesta = self.richiesta("revocato-fittizio")
+        for route in (main.modifica_iscrizione_form, main.modifica_iscrizione_submit):
+            with self.subTest(route=route.__name__), self.assertRaises(HTTPException) as errore:
+                if route == main.modifica_iscrizione_form:
+                    route(self.prima.id, richiesta, self.db)
+                else:
+                    route(self.prima.id, richiesta, fascia_prezzo="Altro", db=self.db)
+            self.assertEqual(errore.exception.status_code, 403)
 
     def test_dashboard_senza_autenticazione_non_espone_risultati(self):
         risposta = esegui_senza_rete(main.dashboard_ricerca(self.richiesta(), self.db))

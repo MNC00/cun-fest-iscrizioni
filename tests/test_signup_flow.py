@@ -41,6 +41,7 @@ def payload_famiglia() -> IscrizioneFamigliaRequest:
         {
             "nome": nome,
             "cognome": "Rossi",
+            "genere": "non_indicato",
             "data_arrivo": date(2026, 8, 1),
             "data_partenza": date(2026, 8, 2),
             "flag_cun_fest": True,
@@ -94,6 +95,42 @@ class SignupFlowTests(unittest.TestCase):
         self.assertEqual(invia.call_args.kwargs["email"], "famiglia@example.org")
         self.assertEqual([c["nome"] for c in invia.call_args.kwargs["contesti"]], ["Anna", "Luca"])
         self.assertTrue(all(c["hasPrezzo"] for c in invia.call_args.kwargs["contesti"]))
+
+    def test_api_rifiuta_genere_mancante_o_non_valido_senza_salvare(self):
+        rotta = next(
+            r for r in main.app.routes
+            if getattr(r, "path", None) == "/iscriviti" and "POST" in getattr(r, "methods", set())
+        )
+        for valore in (None, "altro"):
+            with self.subTest(valore=valore):
+                payload = payload_famiglia().model_dump(mode="json")
+                if valore is None:
+                    del payload["partecipanti"][1]["genere"]
+                else:
+                    payload["partecipanti"][1]["genere"] = valore
+                _, errori = rotta.body_field.validate(payload, {}, loc=("body",))
+                self.assertTrue(errori)
+                self.assertEqual(errori[0]["loc"], ("body", "partecipanti", 1, "genere"))
+
+    def test_iscrizione_conserva_genere_e_preferenze(self):
+        db = FakeSession()
+        payload = payload_famiglia()
+        payload.partecipanti[0].genere = "F"
+        payload.partecipanti[0].preferenza_stanza = "Preferenza fittizia"
+        payload.preferenza_stanza_nucleo = "Preferenza comune fittizia"
+        with (
+            patch.object(main, "ottieni_periodo_evento", return_value=(date(2026, 8, 1), date(2026, 8, 2))),
+            patch.object(main, "calcola_prezzo_partecipante"),
+            patch.object(main, "sincronizza_pagamento"),
+            patch.object(main, "_contesto_email_partecipante", return_value={}),
+            patch.object(main, "invia_conferma_nucleo"),
+        ):
+            main.iscriviti(payload, db)
+        partecipanti = [e for e in db.entities if isinstance(e, Partecipante)]
+        preferenze = [e for e in db.entities if isinstance(e, main.PreferenzaStanzaNucleo)]
+        self.assertEqual((partecipanti[0].genere, partecipanti[0].preferenza_stanza), ("F", "Preferenza fittizia"))
+        self.assertEqual([p.genere for p in partecipanti], ["F", "non_indicato"])
+        self.assertEqual([p.testo for p in preferenze], ["Preferenza comune fittizia"])
 
     def test_missing_tariff_does_not_abort_other_family_members(self):
         db = FakeSession()
@@ -199,8 +236,8 @@ class DateIscrizioneTests(unittest.TestCase):
                 risultato = exc
         return db, invia, risultato
 
-    def modifica(self, **override):
-        partecipante = Partecipante(
+    def modifica(self, partecipante=None, **override):
+        partecipante = partecipante or Partecipante(
             id=1, nome="Anna", cognome="Rossi", stato_iscrizione="Attiva",
             data_arrivo=self.inizio, data_partenza=self.fine, flag_cun_fest=True,
         )
@@ -215,7 +252,7 @@ class DateIscrizioneTests(unittest.TestCase):
         }
         parametri.update(override)
         with (
-            patch.object(main, "get_current_operatore_username", return_value="operatore-test"),
+            patch.object(main, "_richiedi_operatore_attuale", return_value=("operatore-test", None)),
             patch.object(main, "ottieni_periodo_evento", side_effect=self.periodo),
             patch.object(main, "calcola_prezzo_partecipante", return_value={}),
             patch.object(main, "sincronizza_pagamento"),
@@ -224,6 +261,28 @@ class DateIscrizioneTests(unittest.TestCase):
         ):
             risposta = main.modifica_iscrizione_submit(**parametri)
         return db, partecipante, invia, risposta
+
+    def test_modifica_preserva_nuovi_campi_se_omessi_e_rifiuta_genere_non_valido(self):
+        partecipante = Partecipante(
+            id=1, nome="Alfa", cognome="Prova", stato_iscrizione="Attiva",
+            data_arrivo=self.inizio, data_partenza=self.fine, flag_cun_fest=True,
+            genere="F", preferenza_stanza="Preferenza fittizia",
+        )
+        with self.assertRaises(HTTPException) as errore:
+            self.modifica(partecipante=partecipante, genere="M")
+        self.assertEqual(errore.exception.status_code, 403)
+        db, _, _, risposta = self.modifica(
+            partecipante=partecipante, genere="non_valido",
+            token_stanze=main.crea_token_edizioni("operatore-test"),
+        )
+        self.assertIn("errore=", risposta.headers["location"])
+        self.assertEqual(db.commit_count, 0)
+        self.assertEqual((partecipante.genere, partecipante.preferenza_stanza), ("F", "Preferenza fittizia"))
+
+        db, _, _, risposta = self.modifica(partecipante=partecipante)
+        self.assertEqual(risposta.status_code, 303)
+        self.assertGreater(db.commit_count, 0)
+        self.assertEqual((partecipante.genere, partecipante.preferenza_stanza), ("F", "Preferenza fittizia"))
 
     def test_periodi_non_validi_bloccano_entrambi_i_flussi(self):
         for periodo in ((None, None), (self.inizio, None), (None, self.fine), (self.fine, self.inizio)):

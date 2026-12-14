@@ -122,7 +122,7 @@ async def prova(porta):
         {
             "referente": {"nome": f"Persona{i}", "cognome": "Prova", "email": indirizzo},
             "partecipanti": [{
-                "nome": f"Persona{i}", "cognome": "Prova",
+                "nome": f"Persona{i}", "cognome": "Prova", "genere": "non_indicato",
                 "data_arrivo": "2030-08-01", "data_partenza": "2030-08-01",
                 "pasto_arrivo": "nessuno", "pasto_partenza": "nessuno",
                 "flag_cun_fest": True,

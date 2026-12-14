@@ -149,6 +149,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const campiReferenteNome = document.querySelectorAll(".campo-referente-nome");
     const campiReferenteContatto = document.querySelectorAll(".campo-referente-contatto");
     const campoFamigliaEsistente = document.querySelector(".campo-famiglia-esistente");
+    const campoPreferenzaNucleo = document.querySelector(".campo-preferenza-nucleo");
     const inputFamigliaEsistente = campoFamigliaEsistente.querySelector("input");
     const inputReferenteEmail = document.querySelector('input[name="referente_email"]');
     const titoloSezioneReferente = document.getElementById("titolo-sezione-referente");
@@ -194,6 +195,7 @@ document.addEventListener("DOMContentLoaded", function () {
         impostaSezione(campiReferenteNome, tipo === "famiglia");
         impostaSezione(campiReferenteContatto, tipo !== "estensione");
         impostaSezione([campoFamigliaEsistente], tipo === "estensione");
+        impostaSezione([campoPreferenzaNucleo], tipo !== "singola");
 
         inputFamigliaEsistente.required = tipo === "estensione";
         inputReferenteEmail.required = tipo !== "estensione";
@@ -222,6 +224,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const ETICHETTE_CAMPI = {
         nome: "nome",
         cognome: "cognome",
+        genere: "genere",
         email: "email",
         telefono: "telefono",
         data_arrivo: "data di arrivo",
@@ -240,6 +243,8 @@ document.addEventListener("DOMContentLoaded", function () {
 
         if (errore.type === "missing" || messaggio === "Field required") {
             messaggio = "Campo obbligatorio.";
+        } else if (errore.type === "literal_error") {
+            messaggio = "Seleziona una delle opzioni disponibili.";
         } else if (errore.type && errore.type.startsWith("date_") || /valid date/i.test(messaggio)) {
             messaggio = "Inserisci una data valida.";
         } else if (/valid email/i.test(messaggio)) {
@@ -299,6 +304,8 @@ document.addEventListener("DOMContentLoaded", function () {
             partecipanti.push({
                 nome: getVal("nome"),
                 cognome: getVal("cognome"),
+                genere: getVal("genere"),
+                preferenza_stanza: getVal("preferenza_stanza") || null,
                 data_nascita: getVal("data_nascita") || null,
                 luogo_nascita: getVal("luogo_nascita") || null,
                 zona_provenienza: getVal("zona_provenienza") || null,
@@ -331,15 +338,19 @@ document.addEventListener("DOMContentLoaded", function () {
             mostraAlert("warning", "Aggiungi almeno un partecipante prima di inviare l'iscrizione.");
             return;
         }
-
         const blocchi = container.querySelectorAll(".partecipante-block");
         if (![...blocchi].every((blocco) => blocco.validaDate())) {
             mostraAlert("warning", "Controlla le date e i periodi degli eventi selezionati.");
             return;
         }
+        if (partecipanti.some((partecipante) => !partecipante.genere)) {
+            mostraAlert("warning", "Seleziona il genere per ogni partecipante, anche scegliendo «Preferisco non indicarlo».");
+            return;
+        }
 
         const payload = {
             partecipanti: partecipanti,
+            preferenza_stanza_nucleo: formData.get("preferenza_stanza_nucleo") || null,
         };
 
         const tipo = getTipoIscrizione();

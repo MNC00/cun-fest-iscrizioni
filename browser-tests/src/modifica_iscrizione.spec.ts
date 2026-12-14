@@ -70,3 +70,30 @@ test("la modifica operatore conserva il valore storico Nessuno al caricamento", 
   await page.locator("#data_partenza").fill("2030-08-04");
   await expect(pasto).toHaveValue("nessuno");
 });
+
+test("modifica le preferenze senza obbligare a completare il genere precedente", async ({ page }) => {
+  await apriModifica(page, "StanzaLegacy");
+  const url = page.url();
+  await expect(page.getByLabel("Genere", { exact: true })).toHaveValue("mancante");
+  await expect(page.getByLabel("Note", { exact: true })).toHaveValue("Nota precedente fittizia");
+  await expect(page.getByLabel("Preferenze di stanza personali")).toHaveValue("Preferenza personale fittizia");
+  await expect(page.getByText("Preferenza comune fittizia")).toBeVisible();
+  await page.getByLabel("Preferenze di stanza personali").fill("Nuova preferenza fittizia");
+  await page.getByRole("button", { name: "Salva e ricalcola prezzo" }).click();
+  await expect(page).toHaveURL(/\/dashboard\?ok=1$/);
+
+  await page.goto(url);
+  await expect(page.getByLabel("Genere", { exact: true })).toHaveValue("mancante");
+  await expect(page.getByLabel("Note", { exact: true })).toHaveValue("Nota precedente fittizia");
+  await expect(page.getByLabel("Preferenze di stanza personali")).toHaveValue("Nuova preferenza fittizia");
+  await expect(page.getByText("Preferenza comune fittizia")).toBeVisible();
+  await page.getByLabel("Genere", { exact: true }).selectOption("non_indicato");
+  await page.getByLabel("Preferenze di stanza personali").fill("");
+  await page.getByRole("button", { name: "Salva e ricalcola prezzo" }).click();
+  await expect(page).toHaveURL(/\/dashboard\?ok=1$/);
+
+  await page.goto(url);
+  await expect(page.getByLabel("Genere", { exact: true })).toHaveValue("non_indicato");
+  await expect(page.getByLabel("Preferenze di stanza personali")).toHaveValue("");
+  await expect(page.getByLabel("Note", { exact: true })).toHaveValue("Nota precedente fittizia");
+});

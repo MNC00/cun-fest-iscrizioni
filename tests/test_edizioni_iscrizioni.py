@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session
 
 from app import main
-from app.models import Edizione, Famiglia, OperazioneEdizione, Pagamento, Partecipante, PeriodoEvento
+from app.models import Edizione, Famiglia, OperazioneEdizione, Pagamento, Partecipante, PeriodoEvento, PreferenzaStanzaNucleo
 from app.schemas import IscrizioneFamigliaRequest
 
 
@@ -21,7 +21,7 @@ class IscrizioniEdizioniTests(unittest.TestCase):
         def abilita_vincoli(connessione, _):
             connessione.execute("PRAGMA foreign_keys=ON")
 
-        for modello in (Edizione, Famiglia, OperazioneEdizione, Partecipante, Pagamento, PeriodoEvento):
+        for modello in (Edizione, Famiglia, OperazioneEdizione, Partecipante, Pagamento, PeriodoEvento, PreferenzaStanzaNucleo):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.engine.dispose)
@@ -53,7 +53,7 @@ class IscrizioniEdizioniTests(unittest.TestCase):
 
     def payload(self, email=None):
         partecipanti = [{
-            "nome": "Luca", "cognome": "Esempio", "flag_cun_fest": True,
+            "nome": "Luca", "cognome": "Esempio", "genere": "M", "flag_cun_fest": True,
             "data_arrivo": date(2027, 8, 1), "data_partenza": date(2027, 8, 2),
         }]
         if email:
@@ -82,6 +82,18 @@ class IscrizioniEdizioniTests(unittest.TestCase):
             self.iscrivi(self.payload("storico@example.org"))
         self.assertEqual(errore.exception.status_code, 404)
         self.assertEqual(len(self.solo_storica.partecipanti), 0)
+
+    def test_estensione_conserva_preferenze_comuni_precedenti(self):
+        self.db.add(PreferenzaStanzaNucleo(famiglia_id=self.famiglia_attiva.id, testo="Prima richiesta"))
+        self.db.commit()
+        payload = self.payload("stesso@example.org")
+        payload.preferenza_stanza_nucleo = "Seconda richiesta"
+        self.iscrivi(payload)
+        self.iscrivi(self.payload("stesso@example.org"))
+        preferenze = self.db.query(PreferenzaStanzaNucleo).filter_by(
+            famiglia_id=self.famiglia_attiva.id
+        ).order_by(PreferenzaStanzaNucleo.id).all()
+        self.assertEqual([p.testo for p in preferenze], ["Prima richiesta", "Seconda richiesta"])
 
     def test_iscrizione_con_email_incerta_resta_registrata_e_bloccante(self):
         with (
@@ -215,6 +227,7 @@ class IscrizioniEdizioniTests(unittest.TestCase):
     def test_dashboard_e_richieste_dirette_escludono_i_dati_storici(self):
         with (
             patch.object(main, "get_current_operatore_username", return_value="operatore-fittizio"),
+            patch.object(main, "_richiedi_operatore_attuale", return_value=("operatore-fittizio", None)),
             patch.object(main.templates, "TemplateResponse") as pagina,
         ):
             main.dashboard(request=object(), msg=None, evento="tutti", stato="attivi", db=self.db)
@@ -240,6 +253,40 @@ class IscrizioniEdizioniTests(unittest.TestCase):
                 )
             self.assertEqual(errore.exception.status_code, 404)
             self.assertNotEqual(self.partecipante_storico.stato_iscrizione, "Annullata")
+
+    def test_scritture_iscrizione_bloccano_edizione_prima_di_caricare_partecipante(self):
+        richieste = (
+            lambda: main.modifica_iscrizione_submit(
+                9999, request=object(), fascia_prezzo="Altro", db=self.db,
+            ),
+            lambda: main.annulla_iscrizione_operatore_submit(
+                9999, request=object(), azione="singola", db=self.db,
+            ),
+            lambda: main.annulla_self_service_submit(
+                "token-fittizio-inesistente", request=object(), azione="singola", db=self.db,
+            ),
+        )
+        for richiesta in richieste:
+            istruzioni = []
+
+            def registra(_connessione, _cursore, statement, _parametri, _contesto, _esegui_molti):
+                istruzioni.append(statement.lower())
+
+            event.listen(self.engine, "before_cursor_execute", registra)
+            try:
+                with (
+                    self.subTest(richiesta=richiesta),
+                    patch.object(main, "_richiedi_operatore_attuale", return_value=("operatore-fittizio", None)),
+                    patch.object(main, "get_current_operatore_username", return_value="operatore-fittizio"),
+                    self.assertRaises(HTTPException) as errore,
+                ):
+                    richiesta()
+                self.assertEqual(errore.exception.status_code, 404)
+                edizione = next(i for i, sql in enumerate(istruzioni) if "from edizioni" in sql)
+                partecipante = next(i for i, sql in enumerate(istruzioni) if "from partecipanti" in sql)
+                self.assertLess(edizione, partecipante)
+            finally:
+                event.remove(self.engine, "before_cursor_execute", registra)
 
     def test_senza_edizione_attiva_nessuna_iscrizione(self):
         self.attiva.stato = "chiusa"

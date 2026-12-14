@@ -1,7 +1,7 @@
 from datetime import date
-from typing import List, Optional
+from typing import List, Literal, Optional
 
-from pydantic import BaseModel, EmailStr, model_validator
+from pydantic import BaseModel, EmailStr, Field, model_validator
 
 
 class ReferenteRequest(BaseModel):
@@ -15,6 +15,8 @@ class ReferenteRequest(BaseModel):
 class PartecipanteRequest(BaseModel):
     nome: str
     cognome: str
+    genere: Literal["M", "F", "non_indicato"]
+    preferenza_stanza: Optional[str] = None
     data_nascita: Optional[date] = None
     luogo_nascita: Optional[str] = None
     zona_provenienza: Optional[str] = None
@@ -58,6 +60,7 @@ class PartecipanteRequest(BaseModel):
 class IscrizioneFamigliaRequest(BaseModel):
     referente: Optional[ReferenteRequest] = None
     famiglia_esistente_email: Optional[EmailStr] = None
+    preferenza_stanza_nucleo: Optional[str] = None
     partecipanti: List[PartecipanteRequest]
 
     @model_validator(mode="after")
@@ -71,3 +74,23 @@ class IscrizioneFamigliaRequest(BaseModel):
                 "Specificare solo uno tra i dati del referente e l'email del nucleo familiare esistente."
             )
         return self
+
+
+class IntervalloAssegnazioneStanza(BaseModel):
+    partecipante_id: int = Field(gt=0)
+    stanza_id: int = Field(gt=0)
+    arrivo: date
+    partenza: date
+    sostituisci: bool = False
+
+    @model_validator(mode="after")
+    def valida_intervallo(self) -> "IntervalloAssegnazioneStanza":
+        if self.partenza <= self.arrivo:
+            raise ValueError("L'intervallo deve comprendere almeno una notte.")
+        return self
+
+
+class RichiestaAssegnazioniStanze(BaseModel):
+    intervalli: List[IntervalloAssegnazioneStanza] = Field(min_length=1)
+    token: str
+    conferma: Optional[str] = None

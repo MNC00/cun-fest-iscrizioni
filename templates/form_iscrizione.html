@@ -68,6 +68,14 @@
             </div>
         </div>
 
+        <div class="card mb-4 campo-preferenza-nucleo d-none">
+            <div class="card-body">
+                <label class="form-label" for="preferenza-stanza-nucleo">Preferenze di stanza del nucleo (facoltativo)</label>
+                <textarea class="form-control" id="preferenza-stanza-nucleo" name="preferenza_stanza_nucleo" rows="2"></textarea>
+                <div class="form-text">Non serve indicare che i membri del nucleo desiderano dormire insieme: lo consideriamo già nelle proposte, secondo le disponibilità.</div>
+            </div>
+        </div>
+
         <!-- Sezione Partecipanti -->
         <div class="card mb-4">
             <div class="card-header d-flex flex-wrap justify-content-between align-items-center gap-2">
@@ -102,6 +110,15 @@
             <div class="col-md-6">
                 <label class="form-label">Cognome</label>
                 <input type="text" class="form-control" data-field="cognome" required>
+            </div>
+            <div class="col-md-4">
+                <label class="form-label" for="genere">Genere</label>
+                <select class="form-select" id="genere" data-field="genere" required>
+                    <option value="" selected>Seleziona...</option>
+                    <option value="M">M</option>
+                    <option value="F">F</option>
+                    <option value="non_indicato">Preferisco non indicarlo</option>
+                </select>
             </div>
             <div class="col-md-4">
                 <label class="form-label">Data di nascita</label>
@@ -214,6 +231,10 @@
                 </div>
             </div>
             <div class="col-12">
+                <label class="form-label" for="preferenza-stanza">Preferenze di stanza personali (facoltativo)</label>
+                <textarea class="form-control" id="preferenza-stanza" data-field="preferenza_stanza" rows="2"></textarea>
+            </div>
+            <div class="col-12">
                 <label class="form-label">Note (preferenze stanza, restrizioni alimentari, altre comunicazioni)</label>
                 <textarea class="form-control" data-field="note" rows="2"></textarea>
             </div>
@@ -226,6 +247,6 @@
 </script>
 <script src="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/js/bootstrap.bundle.min.js"></script>
 <script src="{{ url_for('static', path='/js/vincoli_date.js') }}?v=2"></script>
-<script src="{{ url_for('static', path='/js/form_iscrizione.js') }}?v=8"></script>
+<script src="{{ url_for('static', path='/js/form_iscrizione.js') }}?v=9"></script>
 </body>
 </html>
