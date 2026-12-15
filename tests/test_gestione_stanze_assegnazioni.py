@@ -335,6 +335,30 @@ class AssegnazioniStanzeTests(unittest.TestCase):
         self.assertEqual((risultato[1]["occupati_indisponibili"], risultato[1]["conflitti"]), (1, 1))
         self.assertFalse(risultato[1]["stanze"][0]["disponibile"])
 
+    def test_ordine_fisico_e_occupazioni_nei_riepiloghi(self):
+        edificio = EdificioStanze(edizione=self.alfa.famiglia.edizione, nome="Villa")
+        stanze = {
+            nome: Stanza(piano=PianoStanze(edificio=edificio, nome=nome), nome="01", capienza=2)
+            for nome in ("Paradiso", "Purgatorio", "Piano Nobile", "Altro")
+        }
+        prima, seconda = date(2030, 8, 1), date(2030, 8, 2)
+        self.db.add_all([
+            *stanze.values(),
+            AssegnazioneStanza(partecipante=self.alfa, stanza=stanze["Purgatorio"], notte=prima),
+            AssegnazioneStanza(partecipante=self.alfa, stanza=stanze["Paradiso"], notte=seconda),
+        ])
+        self.db.commit()
+        quadro = quadro_sistemazioni(self.db, edificio.edizione_id, prima)
+        ordine = ["Piano Nobile", "Purgatorio", "Paradiso", "Altro"]
+        self.assertEqual([s.piano.nome for s in quadro["stanze"] if s.piano.edificio_id == edificio.id], ordine)
+        sintesi = sintesi_per_edificio(quadro, [edificio], [prima, seconda])[0]
+        for notte in sintesi["notti"]:
+            self.assertEqual([r["stanza"].piano.nome for r in notte["stanze"]], ordine)
+        self.assertEqual([len(r["occupanti"]) for r in sintesi["notti"][0]["stanze"]], [0, 1, 0, 0])
+        self.assertEqual([len(r["occupanti"]) for r in sintesi["notti"][1]["stanze"]], [0, 0, 1, 0])
+        regolari, _, _ = riepilogo_sistemazioni(quadro)
+        self.assertEqual([r.piano for r in regolari], ["Purgatorio", "Paradiso"])
+
     def test_riepilogo_persone_conta_una_volta_e_separa_casi_da_verificare(self):
         self.alfa.data_partenza = date(2030, 8, 5)
         self.familiare.data_arrivo = None

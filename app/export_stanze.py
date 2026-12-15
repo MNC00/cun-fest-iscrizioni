@@ -4,6 +4,8 @@ from io import BytesIO
 
 from openpyxl import Workbook
 
+from app.gestione_stanze import chiave_piano
+
 
 @dataclass(frozen=True)
 class RigaSistemazione:
@@ -56,7 +58,7 @@ def riepilogo_sistemazioni(quadro: dict) -> tuple[list[RigaSistemazione], list[R
                 risultato.append(riga)
             precedente = chiave
         return sorted(risultato, key=lambda r: (
-            r.edificio.casefold(), r.piano.casefold(), r.stanza.casefold(),
+            *chiave_piano(r.edificio, r.piano), r.stanza.casefold(),
             r.cognome.casefold(), r.nome.casefold(), r.arrivo,
         ))
 

@@ -47,6 +47,7 @@ from app.export_pernottanti import genera_excel, seleziona_pernottanti
 from app.export_stanze import genera_excel_stanze, riepilogo_sistemazioni
 from app.gestione_stanze import (
     applica_assegnazioni,
+    chiave_piano,
     notti_ordinarie as _notti_ordinarie,
     posti_liberi_stanza as _posti_liberi_stanza,
     quadro_sistemazioni,
@@ -2118,6 +2119,10 @@ def configurazione_stanze(
             "origine": origine,
             "anteprima_copia": anteprima,
             "edificio_selezionato": edificio_selezionato,
+            "piani_ordinati": sorted(
+                edificio_selezionato.piani,
+                key=lambda piano: (*chiave_piano(edificio_selezionato.nome, piano.nome), piano.id),
+            ) if edificio_selezionato else [],
             "piano_selezionato": piano_selezionato,
             "notte": notte,
             "inizio": inizio,

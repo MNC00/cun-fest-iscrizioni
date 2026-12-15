@@ -23,6 +23,7 @@ test("un amministratore configura edificio, piano e stanza", async ({ page }) =>
   await expect(piano).toBeVisible();
   await piano.locator("summary").filter({ hasText: "Aggiungi stanza" }).click();
   const stanzaNuova = piano.locator("form").filter({ has: page.getByRole("button", { name: "Aggiungi stanza" }) });
+  await expect(stanzaNuova.getByLabel("Nome stanza")).toHaveValue("Edificio fittizio #01");
   await stanzaNuova.getByLabel("Nome stanza").fill("101");
   await stanzaNuova.getByLabel("Capienza").fill("3");
   await stanzaNuova.getByRole("button", { name: "Aggiungi stanza" }).click();
@@ -66,21 +67,26 @@ test("creazione multipla con gruppi, anteprima e nomi modificabili", async ({ pa
   await expect(page.getByRole("alert").filter({ hasText: "500 stanze" })).toBeVisible();
   await gruppi.first().getByLabel("Quantità").fill("2");
   await gruppi.first().getByLabel("Posti per stanza").fill("4");
+  await page.getByRole("button", { name: "Prepara anteprima" }).click();
+  const nomi = page.locator("#anteprima-stanze").getByLabel("Nome stanza", { exact: true });
+  await expect(nomi.nth(0)).toHaveValue("Alloggio fittizio #01");
+  await expect(nomi.nth(1)).toHaveValue("Alloggio fittizio #02");
   await gruppi.first().getByLabel("Numero iniziale").fill("102");
   await page.getByRole("button", { name: "Aggiungi gruppo" }).click();
   await expect(gruppi.last().getByLabel("Numero iniziale")).toHaveValue("104");
   await gruppi.last().getByLabel("Posti per stanza").fill("6");
   await page.getByRole("button", { name: "Prepara anteprima" }).click();
   await expect(page.getByText("3 stanze · 14 posti")).toBeVisible();
-  const nomi = page.locator("#anteprima-stanze").getByLabel("Nome stanza", { exact: true });
-  await nomi.nth(1).fill("102");
+  await expect(nomi.nth(0)).toHaveValue("Alloggio fittizio #102");
+  await expect(nomi.nth(2)).toHaveValue("Alloggio fittizio #104");
+  await nomi.nth(1).fill("Alloggio fittizio #102");
   await expect(page.getByRole("alert").filter({ hasText: "già presente" })).toBeVisible();
   await expect(page.getByRole("button", { name: "Conferma e crea stanze" })).toBeDisabled();
   await nomi.nth(1).fill("Sala speciale");
   await page.getByRole("button", { name: "Conferma e crea stanze" }).click();
-  await expect(page.getByRole("row").filter({ hasText: "Stanza 102" })).toContainText("4 posti");
+  await expect(page.getByRole("row").filter({ hasText: "Stanza Alloggio fittizio #102" })).toContainText("4 posti");
   await expect(page.getByRole("row").filter({ hasText: "Stanza Sala speciale" })).toContainText("4 posti");
-  await expect(page.getByRole("row").filter({ hasText: "Stanza 104" })).toContainText("6 posti");
+  await expect(page.getByRole("row").filter({ hasText: "Stanza Alloggio fittizio #104" })).toContainText("6 posti");
 });
 
 test("copia degli edifici e verifica prima delle assegnazioni", async ({ page }) => {

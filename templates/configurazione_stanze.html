@@ -18,7 +18,8 @@
     {% if oggetto %}<input type="hidden" name="oggetto_id" value="{{ oggetto.id }}">{% endif %}
     {% if padre %}<input type="hidden" name="padre_id" value="{{ padre.id }}">{% endif %}
     <label class="form-label">Nome {{ tipo }}
-        <input class="form-control" name="nome" value="{{ oggetto.nome if oggetto else '' }}" required>
+        <input class="form-control" name="nome" value="{{ oggetto.nome if oggetto else '' }}"
+               {% if tipo == "stanza" and not oggetto %}id="nome-nuova-stanza"{% endif %} required>
     </label>
     {% if tipo == "stanza" %}
     <label class="form-label">Capienza
@@ -126,7 +127,7 @@
         <details><summary>Modifica edificio</summary>{{ struttura("edificio", edificio_selezionato) }}</details>
         <details><summary>Indisponibilità dell'edificio</summary>{{ intervallo("edificio", edificio_selezionato) }}</details>
         <h3 class="h6 mt-3">Piani</h3>
-        <ul>{% for piano in edificio_selezionato.piani | sort(attribute="nome") %}
+        <ul>{% for piano in piani_ordinati %}
             <li><a href="/stanze/configurazione?edificio_id={{ edificio_selezionato.id }}&amp;piano_id={{ piano.id }}">{{ piano.nome }}</a> · {{ piano.stanze | length }} stanze</li>
         {% else %}<li>Nessun piano configurato.</li>{% endfor %}</ul>
         <details><summary>Aggiungi piano</summary>{{ struttura("piano", padre=edificio_selezionato) }}</details>
@@ -160,6 +161,7 @@
                  id="gruppi-stanze"
                  data-piano="{{ piano_selezionato.id }}"
                  data-token="{{ token }}"
+                 data-prefisso="{{ edificio_selezionato.nome ~ ' #' if edificio_selezionato.piani | length == 1 else '' }}"
                  data-esistenti="{{ piano_selezionato.stanze | map(attribute='nome') | list | tojson | forceescape }}">
                 <p>Indica quantità, posti e numero iniziale per ogni gruppo. Potrai correggere nomi e capienze nell'anteprima.</p>
                 <div id="elenco-gruppi"></div>
@@ -191,6 +193,6 @@
     </div></section>
     {% endif %}
 </main>
-{% if piano_selezionato %}<script src="{{ url_for('static', path='/js/configurazione_stanze.js') }}?v=1"></script>{% endif %}
+{% if piano_selezionato %}<script src="{{ url_for('static', path='/js/configurazione_stanze.js') }}?v=2"></script>{% endif %}
 </body>
 </html>

@@ -17,6 +17,17 @@ from app.ricerca_partecipanti import eta_all_arrivo
 from app.schemas import RichiestaAssegnazioniStanze
 
 
+def chiave_piano(edificio: str, piano: str) -> tuple[str, int, str]:
+    edificio = edificio.casefold()
+    piano = piano.casefold()
+    ordine = {
+        "villa": ("piano nobile", "purgatorio", "paradiso"),
+        "serenissima": ("piano terra", "primo piano"),
+    }.get(edificio, ())
+    posizione = ordine.index(piano) if piano in ordine else len(ordine)
+    return edificio, posizione, piano
+
+
 def notti_ordinarie(arrivo: date | None, partenza: date | None) -> list[date]:
     if arrivo is None or partenza is None:
         raise ValueError("Date di arrivo o partenza mancanti.")
@@ -59,7 +70,7 @@ def quadro_sistemazioni(db: Session, edizione_id: int, notte: date | None) -> di
         .options(joinedload(Stanza.piano).joinedload(PianoStanze.edificio))
         .filter(EdificioStanze.edizione_id == edizione_id).all()
     )
-    stanze.sort(key=lambda s: (s.piano.edificio.nome.casefold(), s.piano.nome.casefold(), s.nome.casefold(), s.id))
+    stanze.sort(key=lambda s: (*chiave_piano(s.piano.edificio.nome, s.piano.nome), s.nome.casefold(), s.id))
     partecipanti = (
         db.query(Partecipante).join(Partecipante.famiglia)
         .options(joinedload(Partecipante.famiglia))

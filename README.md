@@ -92,6 +92,29 @@ blocco «Da verificare»; non rimetterlo in esercizio con edifici non verificati
 senza una procedura che impedisca nuove assegnazioni. Non eliminare la colonna
 alla cieca: si perderebbe lo stato di verifica.
 
+### Stanze: nomi e ordine dei piani
+
+I nomi numerici suggeriti in configurazione sono modificabili; hanno almeno
+due cifre e, negli edifici con un solo piano, includono il nome dell'edificio.
+La Villa mostra Piano Nobile, Purgatorio, Paradiso; la Serenissima mostra Piano
+terra, Primo piano. Gli altri piani seguono in ordine alfabetico.
+
+Per la configurazione concordata dell'edizione attiva 1900 è disponibile
+[`sql/rinomina_stanze_1900.sql`](sql/rinomina_stanze_1900.sql). Il responsabile
+deve verificare progetto, edizione e backup prima di eseguirlo personalmente
+nel SQL Editor di Supabase. Non usare il vecchio script che ricrea le strutture.
+Lo script controlla i 5 edifici, 8 piani e 41 nomi attesi, rinomina 29 stanze
+senza ricrearle e si interrompe atomicamente se rileva dati inattesi o conflitti.
+Non cambia assegnazioni, capienze o indisponibilità; non modifica altre edizioni.
+
+Per ripristinare **solo i nomi precedenti**, verificare nuovamente progetto,
+backup e struttura, fermare le modifiche concorrenti ed eseguire una copia dello
+stesso script con `ripristino BOOLEAN := TRUE;` al posto di `FALSE`. Anche il
+ripristino si interrompe se i nomi non corrispondono: non forzarlo. Questa
+procedura non sostituisce un backup né ripristina altri dati. Rinomina e
+ripristino sono stati provati su PostgreSQL isolato con dati inventati, non
+sul database online.
+
 ## Storage (ricevute di pagamento)
 
 Render (piano free) ha un filesystem effimero: i file caricati non

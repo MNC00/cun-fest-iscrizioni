@@ -8,6 +8,15 @@
     const erroreAnteprima = document.getElementById("errore-anteprima");
     const salva = document.getElementById("salva-multiple");
     const nomiEsistenti = new Set(JSON.parse(contenitore.dataset.esistenti));
+    const nomeSingolo = document.getElementById("nome-nuova-stanza");
+
+    function nomeProposto(numero) {
+        return contenitore.dataset.prefisso + String(numero).padStart(2, "0");
+    }
+
+    let numeroSingolo = 1;
+    while (nomiEsistenti.has(nomeProposto(numeroSingolo))) numeroSingolo++;
+    nomeSingolo.value = nomeProposto(numeroSingolo);
 
     function aggiungiGruppo() {
         const ultimo = gruppi.querySelector(".gruppo-creazione:last-child");
@@ -105,7 +114,7 @@
         righe.replaceChildren();
         for (const configurazione of configurazioni) {
             for (let indice = 0; indice < configurazione.quantita; indice++) {
-                aggiungiRiga(String(configurazione.inizio + indice), String(configurazione.capienza));
+                aggiungiRiga(nomeProposto(configurazione.inizio + indice), String(configurazione.capienza));
             }
         }
         anteprima.hidden = false;

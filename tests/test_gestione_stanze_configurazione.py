@@ -86,6 +86,21 @@ class ConfigurazioneStanzeTests(unittest.TestCase):
         )
         self.assertEqual((stanza.nome, stanza.capienza, stanza.indisponibile), ("201 bis", 4, True))
 
+    def test_configurazione_mostra_piani_in_ordine_fisico(self):
+        for nome_edificio, nomi, attesi in (
+            ("Villa", ("Paradiso", "Altro", "Purgatorio", "Piano Nobile"),
+             ("Piano Nobile", "Purgatorio", "Paradiso", "Altro")),
+            ("Serenissima", ("Primo piano", "Piano terra"), ("Piano terra", "Primo piano")),
+            ("Altro", ("Zeta", "Alfa"), ("Alfa", "Zeta")),
+        ):
+            edificio = EdificioStanze(edizione=self.attiva, nome=nome_edificio)
+            self.db.add_all([PianoStanze(edificio=edificio, nome=nome) for nome in nomi])
+            self.db.commit()
+            risposta = main.configurazione_stanze(self.richiesta(), None, self.db, edificio.id, None)
+            html = risposta.body.decode()
+            posizioni = [html.index(">" + nome + "</a>") for nome in attesi]
+            self.assertEqual(posizioni, sorted(posizioni))
+
     def test_migrazione_edifici_precedenti_restano_operativi(self):
         migrazione = (Path(__file__).resolve().parents[1] / "sql" / "alter_stanze_verifica_edifici.sql").read_text(encoding="utf-8")
         with sqlite3.connect(":memory:") as connessione:
