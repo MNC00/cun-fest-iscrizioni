@@ -12,10 +12,10 @@ from sqlalchemy.orm import Session
 from app import main
 from app.auth import SESSION_COOKIE_NAME, crea_token_edizioni, create_session_token
 from app.export_stanze import genera_excel_stanze, riepilogo_sistemazioni
-from app.gestione_stanze import quadro_sistemazioni, suggerimenti_nucleo
+from app.gestione_stanze import quadro_sistemazioni, riepilogo_persone, sintesi_per_edificio, suggerimenti_nucleo
 from app.models import (
     AssegnazioneStanza, EdificioStanze, Edizione, Famiglia, IndisponibilitaStanze,
-    Operatore, Partecipante, PianoStanze, PreferenzaStanzaNucleo, SistemazionePartecipante, Stanza,
+    Operatore, Partecipante, PeriodoEvento, PianoStanze, PreferenzaStanzaNucleo, SistemazionePartecipante, Stanza,
 )
 from app.schemas import RichiestaAssegnazioniStanze
 
@@ -31,7 +31,7 @@ class AssegnazioniStanzeTests(unittest.TestCase):
         for modello in (
             Edizione, Famiglia, Partecipante, Operatore, EdificioStanze,
             PianoStanze, Stanza, IndisponibilitaStanze, AssegnazioneStanza, SistemazionePartecipante,
-            PreferenzaStanzaNucleo,
+            PreferenzaStanzaNucleo, PeriodoEvento,
         ):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
@@ -95,6 +95,22 @@ class AssegnazioniStanzeTests(unittest.TestCase):
             [(r.notte, r.stanza_id) for r in self.db.query(AssegnazioneStanza).order_by(AssegnazioneStanza.notte)],
             [(date(2030, 8, 1), self.altra_stanza.id), (date(2030, 8, 2), self.stanza.id)],
         )
+
+    def test_edificio_da_verificare_blocca_assegnazioni_e_proposte(self):
+        edificio = self.stanza.piano.edificio
+        edificio.richiede_verifica = True
+        self.db.commit()
+        quadro = quadro_sistemazioni(self.db, edificio.edizione_id, date(2030, 8, 1))
+        self.assertFalse(suggerimenti_nucleo(quadro, self.alfa.famiglia_id)["alternative"])
+        self.assertEqual(sintesi_per_edificio(quadro, [edificio], [date(2030, 8, 1)])[0]["notti"][0]["capienza_disponibile"], 0)
+        with self.assertRaises(HTTPException) as errore:
+            self.assegna([self.intervallo(self.alfa)])
+        self.assertEqual(errore.exception.status_code, 409)
+        self.assertIn("verificato", errore.exception.detail)
+        self.assertEqual(self.db.query(AssegnazioneStanza).count(), 0)
+        edificio.richiede_verifica = False
+        self.db.commit()
+        self.assertEqual(self.assegna([self.intervallo(self.alfa)])["status"], "ok")
 
     def test_rifiuta_occupazione_non_valida(self):
         self.db.add(IndisponibilitaStanze(stanza=self.stanza, notte=date(2030, 8, 2)))
@@ -199,6 +215,29 @@ class AssegnazioniStanzeTests(unittest.TestCase):
         self.assertEqual(errore.exception.status_code, 403)
         self.assertEqual(self.db.query(SistemazionePartecipante).count(), 0)
 
+    def test_operazioni_conservano_il_contesto_stanza_senza_accettare_altre_edizioni(self):
+        token = crea_token_edizioni("operatore-fittizio")
+        contesto = self.stanza.id
+        risposta = main.segnala_pernottamento_altrove(
+            self.richiesta(), self.alfa.id, True, token, self.db, contesto,
+        )
+        self.assertEqual(risposta.headers["location"], f"/stanze/nuclei/{self.alfa.famiglia_id}?stanza_id={contesto}")
+        with self.assertRaises(HTTPException) as errore:
+            main.segnala_pernottamento_altrove(
+                self.richiesta(), self.alfa.id, False, token, self.db, 999999,
+            )
+        self.assertEqual(errore.exception.status_code, 404)
+        self.assertTrue(self.db.get(SistemazionePartecipante, self.alfa.id).dorme_altrove)
+        self.db.add(AssegnazioneStanza(
+            partecipante=self.familiare, stanza=self.stanza, notte=date(2030, 8, 1),
+        ))
+        self.db.commit()
+        assegnazione = self.db.query(AssegnazioneStanza).one()
+        risposta = main.rimuovi_assegnazione_stanza(
+            self.richiesta(), assegnazione.id, token, self.db, contesto,
+        )
+        self.assertEqual(risposta.headers["location"], f"/stanze/nuclei/{self.alfa.famiglia_id}?stanza_id={contesto}")
+
     def test_consultazione_limitata_a_operatori_attivi(self):
         self.assertEqual(main._dati_riepilogo_stanze(self.richiesta(None), self.db)[1].status_code, 303)
         self.assertIsNone(main._dati_riepilogo_stanze(self.richiesta(), self.db)[1])
@@ -207,6 +246,60 @@ class AssegnazioniStanzeTests(unittest.TestCase):
         with self.assertRaises(HTTPException) as errore:
             main._dati_riepilogo_stanze(self.richiesta(), self.db)
         self.assertEqual(errore.exception.status_code, 403)
+
+    def test_viste_tabellari_navigazione_e_riservatezza(self):
+        self.alfa.note = "NotaFittiziaRiservata"
+        self.alfa.preferenza_stanza = "PreferenzaFittiziaRiservata"
+        self.db.add(PeriodoEvento(
+            edizione=self.alfa.famiglia.edizione, tipo_evento="cun_fest",
+            data_inizio=date(2030, 8, 1), data_fine=date(2030, 8, 4),
+        ))
+        self.db.add_all([
+            AssegnazioneStanza(partecipante=self.alfa, stanza=self.stanza, notte=date(2030, 8, 1)),
+            IndisponibilitaStanze(stanza=self.stanza, notte=date(2030, 8, 1)),
+        ])
+        self.db.commit()
+        request = self.richiesta()
+        request.scope["router"] = main.app.router
+        panoramica = main.pagina_stanze(request, None, self.db)
+        edificio = main.pagina_edificio_stanze(self.stanza.piano.edificio_id, request, self.db)
+        persone = main.pagina_persone_stanze(request, self.db)
+        dettaglio = main.pagina_nucleo_stanze(self.alfa.famiglia_id, request, self.db)
+        for risposta in (panoramica, edificio, persone, dettaglio):
+            self.assertEqual(risposta.status_code, 200)
+            self.assertEqual(risposta.headers["cache-control"], "no-store")
+        testo_lista = persone.body.decode()
+        self.assertIn(f"/stanze/nuclei/{self.alfa.famiglia_id}", testo_lista)
+        self.assertNotIn("NotaFittiziaRiservata", testo_lista)
+        self.assertNotIn("PreferenzaFittiziaRiservata", testo_lista)
+        self.assertIn("NotaFittiziaRiservata", dettaglio.body.decode())
+        self.assertIn(f"/stanze/edifici/{self.stanza.piano.edificio_id}", panoramica.body.decode())
+        self.assertIn("101", edificio.body.decode())
+        self.assertIn("in stanze indisponibili", panoramica.body.decode())
+        self.assertIn("Indisponibile", edificio.body.decode())
+        self.assertIn("Da verificare", edificio.body.decode())
+
+    def test_viste_tabellari_rifiutano_strutture_esterne_e_operatori_disattivi(self):
+        self.db.add(EdificioStanze(edizione=self.storico.famiglia.edizione, nome="Altro"))
+        self.db.commit()
+        altro = self.db.query(EdificioStanze).filter_by(nome="Altro").one()
+        with self.assertRaises(HTTPException) as errore:
+            main.pagina_edificio_stanze(altro.id, self.richiesta(), self.db)
+        self.assertEqual(errore.exception.status_code, 404)
+        with self.assertRaises(HTTPException) as errore:
+            main.pagina_nucleo_stanze(self.storico.famiglia_id, self.richiesta(), self.db)
+        self.assertEqual(errore.exception.status_code, 404)
+        self.admin.attivo = False
+        self.db.commit()
+        for operazione in (
+            lambda: main.pagina_stanze(self.richiesta(), None, self.db),
+            lambda: main.pagina_persone_stanze(self.richiesta(), self.db),
+            lambda: main.pagina_edificio_stanze(self.stanza.piano.edificio_id, self.richiesta(), self.db),
+            lambda: main.pagina_nucleo_stanze(self.alfa.famiglia_id, self.richiesta(), self.db),
+        ):
+            with self.assertRaises(HTTPException) as errore:
+                operazione()
+            self.assertEqual(errore.exception.status_code, 403)
 
     def test_quadro_mostra_parziali_conflitti_e_smonto_separato(self):
         self.alfa.flag_bosco_domenica = True
@@ -225,6 +318,39 @@ class AssegnazioniStanzeTests(unittest.TestCase):
         riga = next(r for r in quadro["persone"] if r["persona"].id == self.alfa.id)
         self.assertIn("Struttura indisponibile", riga["problemi"][riga["assegnazioni"][0].id])
         self.assertIn(date(2030, 8, 1), riga["notti_mancanti"])
+
+    def test_sintesi_per_notte_distingue_occupazione_indisponibile(self):
+        prima, seconda = date(2030, 8, 1), date(2030, 8, 2)
+        self.db.add_all([
+            AssegnazioneStanza(partecipante=self.alfa, stanza=self.stanza, notte=prima),
+            AssegnazioneStanza(partecipante=self.alfa, stanza=self.stanza, notte=seconda),
+            IndisponibilitaStanze(stanza=self.stanza, notte=seconda),
+        ])
+        self.db.commit()
+        quadro = quadro_sistemazioni(self.db, self.alfa.famiglia.edizione_id, None)
+        edificio = self.stanza.piano.edificio
+        risultato = sintesi_per_edificio(quadro, [edificio], [prima, seconda])[0]["notti"]
+        self.assertEqual((risultato[0]["occupati_disponibili"], risultato[0]["capienza_disponibile"]), (1, 4))
+        self.assertEqual((risultato[1]["occupati_disponibili"], risultato[1]["capienza_disponibile"]), (0, 1))
+        self.assertEqual((risultato[1]["occupati_indisponibili"], risultato[1]["conflitti"]), (1, 1))
+        self.assertFalse(risultato[1]["stanze"][0]["disponibile"])
+
+    def test_riepilogo_persone_conta_una_volta_e_separa_casi_da_verificare(self):
+        self.alfa.data_partenza = date(2030, 8, 5)
+        self.familiare.data_arrivo = None
+        self.beta.stato_iscrizione = "Annullata"
+        self.db.add(AssegnazioneStanza(
+            partecipante=self.alfa, stanza=self.stanza, notte=date(2030, 8, 1),
+        ))
+        self.db.commit()
+        quadro = quadro_sistemazioni(self.db, self.alfa.famiglia.edizione_id, None)
+        self.assertEqual(riepilogo_persone(quadro), {"da_sistemare": 1, "da_verificare": 1})
+
+    def test_riepilogo_esclude_chi_dorme_altrove(self):
+        self.db.add(SistemazionePartecipante(partecipante=self.beta, dorme_altrove=True))
+        self.db.commit()
+        quadro = quadro_sistemazioni(self.db, self.alfa.famiglia.edizione_id, None)
+        self.assertEqual(riepilogo_persone(quadro), {"da_sistemare": 2, "da_verificare": 0})
 
     def test_cambi_capienza_e_indisponibilita_non_cancellano_assegnazioni(self):
         self.assegna([self.intervallo(self.alfa), self.intervallo(self.familiare)])

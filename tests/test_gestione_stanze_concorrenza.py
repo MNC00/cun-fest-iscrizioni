@@ -5,6 +5,7 @@ import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
@@ -43,6 +44,19 @@ class ConcorrenzaStanzePostgresTests(unittest.TestCase):
                 "WHERE n.nspname = 'public' AND c.relkind IN ('r', 'p', 'v', 'm', 'S')"
             )).scalar_one()
             self.assertEqual(oggetti, 0, "Il database temporaneo deve essere vuoto")
+        migrazione = (Path(__file__).resolve().parents[1] / "sql" / "alter_stanze_verifica_edifici.sql").read_text(encoding="utf-8")
+        alter = migrazione.split("BEGIN;", 1)[1].rsplit("COMMIT;", 1)[0]
+        with engine.connect() as connessione:
+            transazione = connessione.begin()
+            try:
+                connessione.exec_driver_sql("CREATE TABLE public.edifici_stanze (id INTEGER PRIMARY KEY, nome TEXT NOT NULL)")
+                connessione.exec_driver_sql("INSERT INTO public.edifici_stanze VALUES (1, 'Edificio inventato')")
+                connessione.exec_driver_sql(alter)
+                self.assertEqual(connessione.exec_driver_sql(
+                    "SELECT nome, richiede_verifica FROM public.edifici_stanze"
+                ).one(), ("Edificio inventato", False))
+            finally:
+                transazione.rollback()
         Base.metadata.create_all(engine)
 
         with Session(engine) as db:
@@ -69,6 +83,8 @@ class ConcorrenzaStanzePostgresTests(unittest.TestCase):
                     (famiglia_a, "Sopravvenuto", "M"),
                     (famiglia_b, "NonIndicato", "non_indicato"),
                     (famiglia_b, "Attivazione", "M"),
+                    (famiglia_a, "Verifica", "M"),
+                    (famiglia_b, "Disponibilita", "M"),
                 )
             ]
             piano = PianoStanze(edificio=EdificioStanze(edizione=attiva, nome="Edificio fittizio"), nome="Primo")
@@ -77,6 +93,12 @@ class ConcorrenzaStanzePostgresTests(unittest.TestCase):
                 Stanza(piano=piano, nome="Condivisione", capienza=5),
                 Stanza(piano=piano, nome="Attivazione", capienza=1),
                 Stanza(piano=piano, nome="Indisponibile", capienza=1),
+                Stanza(piano=PianoStanze(
+                    edificio=EdificioStanze(edizione=attiva, nome="Copia A", richiede_verifica=True), nome="Piano",
+                ), nome="Stanza", capienza=1),
+                Stanza(piano=PianoStanze(
+                    edificio=EdificioStanze(edizione=attiva, nome="Copia B", richiede_verifica=True), nome="Piano",
+                ), nome="Stanza", capienza=1),
             ]
             db.add_all(persone + stanze + [
                 Operatore(username="admin-fittizio", password_hash="fittizio", attivo=True, is_admin=True),
@@ -88,6 +110,7 @@ class ConcorrenzaStanzePostgresTests(unittest.TestCase):
             db.commit()
             ids = [p.id for p in persone]
             stanze_ids = [s.id for s in stanze]
+            edifici_copiati_ids = [stanze[4].piano.edificio.id, stanze[5].piano.edificio.id]
             attiva_id, bozza_id = attiva.id, bozza.id
 
         username = "admin-fittizio"
@@ -221,6 +244,29 @@ class ConcorrenzaStanzePostgresTests(unittest.TestCase):
         self.assertIn("indisponibile", seconda.detail)
         with Session(engine) as db:
             self.assertEqual(db.query(AssegnazioneStanza).filter_by(stanza_id=stanze_ids[3]).count(), 0)
+
+        prima, seconda = concorrenti(
+            lambda db: main.verifica_edificio_stanze(request, edifici_copiati_ids[0], token, db),
+            lambda db: assegna(payload([ids[8]], stanze_ids[4]), db),
+        )
+        self.assertEqual(prima.status_code, 303)
+        self.assertEqual(seconda["status"], "ok")
+
+        prima, seconda = concorrenti(
+            lambda db: main.salva_indisponibilita_stanze(
+                request, "stanza", stanze_ids[5], date(2030, 8, 1), date(2030, 8, 1),
+                "indisponibile", token, db,
+            ),
+            lambda db: main.verifica_edificio_stanze(request, edifici_copiati_ids[1], token, db),
+        )
+        self.assertEqual(prima.status_code, 303)
+        self.assertEqual(seconda.status_code, 303)
+        with Session(engine) as db:
+            bloccata = assegna(payload([ids[9]], stanze_ids[5]), db)
+            self.assertIsInstance(bloccata, HTTPException)
+            self.assertEqual(bloccata.status_code, 409)
+            self.assertIn("indisponibile", bloccata.detail)
+            self.assertEqual(db.query(AssegnazioneStanza).filter_by(stanza_id=stanze_ids[5]).count(), 0)
 
         prima, seconda = concorrenti(
             lambda db: assegna(payload([ids[7]], stanze_ids[2]), db),

@@ -1,19 +1,29 @@
 import unittest
 from datetime import date
+from pathlib import Path
+import sqlite3
+from unittest.mock import patch
 
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 from sqlalchemy import create_engine
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import main
 from app.auth import SESSION_COOKIE_NAME, crea_token_edizioni, create_session_token
-from app.models import EdificioStanze, Edizione, IndisponibilitaStanze, Operatore, PeriodoEvento, PianoStanze, Stanza
+from app.models import (
+    AssegnazioneStanza, EdificioStanze, Edizione, Famiglia, IndisponibilitaStanze,
+    Operatore, Partecipante, PeriodoEvento, PianoStanze, Stanza,
+)
+from app.schemas import RichiestaStanzeMultiple
 
 
 class ConfigurazioneStanzeTests(unittest.TestCase):
     def setUp(self):
         self.engine = create_engine("sqlite://")
-        for modello in (Edizione, Operatore, EdificioStanze, PianoStanze, Stanza, PeriodoEvento, IndisponibilitaStanze):
+        for modello in (Edizione, Operatore, EdificioStanze, PianoStanze, Stanza, PeriodoEvento,
+                        IndisponibilitaStanze, Famiglia, Partecipante, AssegnazioneStanza):
             modello.__table__.create(self.engine)
         self.db = Session(self.engine)
         self.addCleanup(self.engine.dispose)
@@ -76,6 +86,90 @@ class ConfigurazioneStanzeTests(unittest.TestCase):
         )
         self.assertEqual((stanza.nome, stanza.capienza, stanza.indisponibile), ("201 bis", 4, True))
 
+    def test_migrazione_edifici_precedenti_restano_operativi(self):
+        migrazione = (Path(__file__).resolve().parents[1] / "sql" / "alter_stanze_verifica_edifici.sql").read_text(encoding="utf-8")
+        with sqlite3.connect(":memory:") as connessione:
+            connessione.execute("ATTACH DATABASE ':memory:' AS public")
+            connessione.execute("CREATE TABLE public.edifici_stanze (id INTEGER PRIMARY KEY, nome TEXT NOT NULL)")
+            connessione.execute("INSERT INTO public.edifici_stanze (nome) VALUES ('Edificio inventato')")
+            connessione.commit()
+            connessione.executescript(migrazione)
+            self.assertEqual(connessione.execute(
+                "SELECT nome, richiede_verifica FROM public.edifici_stanze"
+            ).fetchone(), ("Edificio inventato", 0))
+        self.assertFalse(self.edificio.richiede_verifica)
+
+    def test_copia_anteprima_isolamento_e_verifica_indipendente(self):
+        precedente = PianoStanze(edificio=self.edificio_chiuso, nome="Piano storico", zona_giovani=True, indisponibile=True)
+        vecchia = Stanza(piano=precedente, nome="A", capienza=4, zona_giovani=True, indisponibile=True)
+        famiglia = Famiglia(edizione=self.chiusa, referente_nome="Fittizio", referente_cognome="Prova", email="fittizio@example.org")
+        persona = Partecipante(famiglia=famiglia, nome="Fittizio", cognome="Prova")
+        self.edificio_chiuso.indisponibile = True
+        self.db.add_all([vecchia, EdificioStanze(edizione=self.chiusa, nome="Alfa"),
+                         IndisponibilitaStanze(stanza=vecchia, notte=date(2029, 8, 1)),
+                         AssegnazioneStanza(stanza=vecchia, partecipante=persona, notte=date(2029, 8, 1))])
+        self.db.commit()
+        token = crea_token_edizioni("admin-fittizio")
+        anteprima = main._anteprima_copia_edifici(self.db, self.attiva.id, self.chiusa.id)
+        self.assertEqual([e.nome for e in anteprima["da_copiare"]], ["Storico"])
+        self.assertEqual([e.nome for e in anteprima["esclusi"]], ["Alfa"])
+        args = (self.richiesta(), self.chiusa.id, token, [self.edificio_chiuso.id], self.db)
+        with self.assertRaises(HTTPException) as errore:
+            main.copia_edifici_stanze(self.richiesta("operatore-fittizio"), *args[1:])
+        self.assertEqual(errore.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as errore:
+            main.copia_edifici_stanze(self.richiesta(), self.attiva.id, token, [self.edificio_chiuso.id], self.db)
+        self.assertEqual(errore.exception.status_code, 404)
+        with self.assertRaises(HTTPException) as errore:
+            main.copia_edifici_stanze(self.richiesta(), self.chiusa.id, token, [999], self.db)
+        self.assertEqual(errore.exception.status_code, 409)
+
+        def errore_dopo_flush():
+            self.db.flush()
+            raise IntegrityError("inserimento simulato", {}, Exception("errore inventato"))
+
+        with patch.object(self.db, "commit", side_effect=errore_dopo_flush):
+            with self.assertRaises(HTTPException):
+                main.copia_edifici_stanze(*args)
+        self.assertEqual(self.db.query(EdificioStanze).filter_by(edizione_id=self.attiva.id).count(), 1)
+        self.assertEqual(main.copia_edifici_stanze(*args).status_code, 303)
+        nuovo = self.db.query(EdificioStanze).filter_by(edizione_id=self.attiva.id, nome="Storico").one()
+        stanza = nuovo.piani[0].stanze[0]
+        self.assertTrue(nuovo.richiede_verifica)
+        self.assertEqual((nuovo.indisponibile, nuovo.piani[0].indisponibile, stanza.indisponibile), (False, False, False))
+        self.assertEqual((nuovo.piani[0].zona_giovani, stanza.zona_giovani, stanza.capienza), (True, True, 4))
+        self.assertEqual(self.db.query(IndisponibilitaStanze).count(), 1)
+        self.assertEqual(self.db.query(AssegnazioneStanza).count(), 1)
+        self.assertEqual(self.db.query(AssegnazioneStanza).filter_by(stanza_id=stanza.id).count(), 0)
+        self.assertEqual(self.edificio.nome, "Alfa")
+        altro = EdificioStanze(edizione=self.attiva, nome="Altro", richiede_verifica=True)
+        self.db.add(altro)
+        self.db.commit()
+        self.indisponibilita(tipo="edificio", oggetto_id=nuovo.id, fine=date(2030, 8, 2))
+        with self.assertRaises(HTTPException) as errore:
+            main.verifica_edificio_stanze(self.richiesta("operatore-fittizio"), nuovo.id, token, self.db)
+        self.assertEqual(errore.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as errore:
+            main.verifica_edificio_stanze(self.richiesta(), self.edificio_chiuso.id, token, self.db)
+        self.assertEqual(errore.exception.status_code, 404)
+        self.assertEqual(main.verifica_edificio_stanze(self.richiesta(), nuovo.id, token, self.db).status_code, 303)
+        self.assertFalse(nuovo.richiede_verifica)
+        self.assertTrue(altro.richiede_verifica)
+        self.assertFalse(main._stanza_disponibile(stanza, self.db.query(IndisponibilitaStanze).filter_by(notte=date(2030, 8, 2)).all()))
+
+    def test_configurazione_contestuale_e_isolamento(self):
+        request = self.richiesta()
+        request.scope["router"] = main.app.router
+        risposta = main.configurazione_stanze(request, None, self.db, self.edificio.id, self.piano.id)
+        self.assertIn("Stanza 101", risposta.body.decode())
+        self.assertIn("Configurazione delle stanze", risposta.body.decode())
+        with self.assertRaises(HTTPException) as errore:
+            main.configurazione_stanze(request, None, self.db, self.edificio_chiuso.id, None)
+        self.assertEqual(errore.exception.status_code, 404)
+        with self.assertRaises(HTTPException) as errore:
+            main.configurazione_stanze(self.richiesta("operatore-fittizio"), None, self.db)
+        self.assertEqual(errore.exception.status_code, 403)
+
     def test_identificazioni_e_capienza(self):
         with self.assertRaises(HTTPException) as errore:
             self.salva(tipo="stanza", nome="102", padre_id=self.piano.id, capienza=0)
@@ -84,6 +178,44 @@ class ConfigurazioneStanzeTests(unittest.TestCase):
             self.salva(nome="Alfa")
         self.assertEqual(errore.exception.status_code, 409)
         self.assertEqual(self.db.query(Stanza).count(), 1)
+
+    def test_creazione_multipla_atomica_e_permessi(self):
+        token = crea_token_edizioni("admin-fittizio")
+        def payload(stanze, piano_id=None):
+            return RichiestaStanzeMultiple(piano_id=piano_id or self.piano.id, stanze=stanze, token=token)
+
+        con_duplicato = payload([{"nome": "102", "capienza": 4}, {"nome": "101", "capienza": 2}])
+        with self.assertRaises(HTTPException) as errore:
+            main.crea_stanze_multiple(con_duplicato, self.richiesta(), self.db)
+        self.assertEqual(errore.exception.status_code, 409)
+        self.assertEqual(self.db.query(Stanza).count(), 1)
+        with self.assertRaises(ValidationError):
+            payload([{"nome": "102", "capienza": 4}, {"nome": " 102 ", "capienza": 2}])
+        with self.assertRaises(ValidationError):
+            payload([{"nome": "102", "capienza": 0}])
+        with self.assertRaises(ValidationError):
+            payload([{"nome": str(i), "capienza": 1} for i in range(501)])
+        nuova = payload([{"nome": "102", "capienza": 4}, {"nome": "Sala speciale", "capienza": 6}])
+        token_errato = nuova.model_copy(update={"token": "non-valido"})
+        with self.assertRaises(HTTPException) as errore:
+            main.crea_stanze_multiple(token_errato, self.richiesta(), self.db)
+        self.assertEqual(errore.exception.status_code, 403)
+        with self.assertRaises(HTTPException) as errore:
+            main.crea_stanze_multiple(nuova, self.richiesta("operatore-fittizio"), self.db)
+        self.assertEqual(errore.exception.status_code, 403)
+        piano_storico = PianoStanze(edificio=self.edificio_chiuso, nome="Piano storico")
+        self.db.add(piano_storico)
+        self.db.commit()
+        with self.assertRaises(HTTPException) as errore:
+            main.crea_stanze_multiple(payload([{"nome": "1", "capienza": 2}], piano_storico.id), self.richiesta(), self.db)
+        self.assertEqual(errore.exception.status_code, 404)
+        self.assertEqual(self.db.query(Stanza).count(), 1)
+        risposta = main.crea_stanze_multiple(nuova, self.richiesta(), self.db)
+        self.assertEqual(risposta["status"], "ok")
+        self.assertEqual(
+            {(s.nome, s.capienza) for s in self.db.query(Stanza).filter(Stanza.piano_id == self.piano.id)},
+            {("101", 2), ("102", 4), ("Sala speciale", 6)},
+        )
 
     def test_isolamento_edizioni_e_chiusura(self):
         for parametri in (

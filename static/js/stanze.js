@@ -5,7 +5,20 @@
         esito.className = errore ? "alert alert-danger" : "alert alert-success";
     };
 
-    async function assegna(intervalli) {
+    async function assegna(intervalli, stanza) {
+        const dettagli = [];
+        for (const intervallo of intervalli) {
+            const persona = document.querySelector(`.persona-stanza[data-persona-id="${intervallo.partecipante_id}"]`);
+            if (!persona) {
+                mostra("Partecipante non presente nella pagina: ricarica e riprova.", true);
+                return;
+            }
+            dettagli.push(`${persona.dataset.personaNome}: dal ${intervallo.arrivo} al ${intervallo.partenza} (partenza esclusa)`);
+        }
+        if (!window.confirm([`Stanza: ${stanza}`, ...dettagli, "Confermi l'assegnazione?"].join("\n"))) {
+            mostra("Assegnazione non salvata.", true);
+            return;
+        }
         let conferma = null;
         try {
             while (true) {
@@ -43,19 +56,20 @@
     }
 
     document.querySelectorAll(".conferma-proposta").forEach((pulsante) => {
-        pulsante.addEventListener("click", () => assegna(JSON.parse(pulsante.dataset.intervalli)));
+        pulsante.addEventListener("click", () => assegna(JSON.parse(pulsante.dataset.intervalli), pulsante.dataset.stanza));
     });
     document.querySelectorAll(".assegnazione-manuale").forEach((form) => {
         form.addEventListener("submit", (evento) => {
             evento.preventDefault();
             const campi = new FormData(form);
+            const selezione = form.querySelector('select[name="stanza_id"]');
             assegna([{
                 partecipante_id: Number(form.dataset.persona),
                 stanza_id: Number(campi.get("stanza_id")),
                 arrivo: campi.get("arrivo"),
                 partenza: campi.get("partenza"),
                 sostituisci: campi.has("sostituisci"),
-            }]);
+            }], selezione.selectedOptions[0].textContent);
         });
     });
     document.querySelectorAll(".rimozione-assegnazione").forEach((form) => {
@@ -75,6 +89,19 @@
             gruppo.classList.toggle("d-none", !corrisponde || !stato);
         });
     };
-    ricerca.addEventListener("input", filtra);
-    filtro.addEventListener("change", filtra);
+    if (ricerca && filtro) {
+        ricerca.addEventListener("input", filtra);
+        filtro.addEventListener("change", filtra);
+        filtra();
+    }
+
+    const apriStanzaSelezionata = () => {
+        const id = window.location.hash.slice(1);
+        const stanza = document.getElementById(id);
+        if (stanza instanceof HTMLDetailsElement) {
+            stanza.open = true;
+        }
+    };
+    window.addEventListener("hashchange", apriStanzaSelezionata);
+    apriStanzaSelezionata();
 })();

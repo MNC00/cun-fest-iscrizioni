@@ -11,66 +11,35 @@
 <body class="bg-light operator-page">
 {% include "_nav.html" %}
 <main class="container pb-4">
+    <p><a href="/stanze">Panoramica</a> / <a href="/stanze/persone{% if stanza_selezionata %}?stanza_id={{ stanza_selezionata.id }}{% endif %}">Persone e nuclei</a> / Dettaglio</p>
     <p>Edizione {{ edizione.anno }}. Le proposte non salvano assegnazioni finché non vengono confermate.</p>
+    {% if stanza_selezionata %}
+    <p>Stanza selezionata: <strong>{{ stanza_selezionata.piano.edificio.nome }} / {{ stanza_selezionata.piano.nome }} / {{ stanza_selezionata.nome }}</strong>.</p>
+    {% endif %}
     <p><a href="/stanze/riepilogo">Riepilogo per stampa e download</a></p>
     <div id="esito-stanze" role="status" aria-live="polite"></div>
-    <form method="get" action="/stanze" class="mb-3">
-        <label class="form-label">Notte da consultare
-            <input type="date" name="notte" class="form-control" value="{{ notte.isoformat() if notte else '' }}" required>
-        </label>
-        <button class="btn btn-outline-primary btn-sm">Mostra mappa</button>
-    </form>
     <section>
-        <h2 class="h4">Mappa delle stanze{% if notte %} — {{ notte.isoformat() }}{% endif %}</h2>
-        {% if not notte %}<p>Seleziona una notte da consultare.</p>{% endif %}
-        {% for riga in quadro.mappa %}
-        <div class="card mb-2"><div class="card-body">
-            <h3 class="h6">{{ riga.stanza.piano.edificio.nome }} / {{ riga.stanza.piano.nome }} / {{ riga.stanza.nome }}</h3>
-            <p>{{ "Disponibile" if riga.disponibile else "Indisponibile" }}; posti liberi: {{ riga.posti_liberi }} / {{ riga.stanza.capienza }}.</p>
-            {% for assegnazione in riga.occupanti %}
-            <div>
-                {% if assegnazione.partecipante_id in quadro.persone_ids %}
-                {{ assegnazione.partecipante.nome }} {{ assegnazione.partecipante.cognome }}
-                {% else %}Assegnazione di altra edizione{% endif %}
-                {% if riga.problemi[assegnazione.id] %}
-                <strong>Da verificare: {{ riga.problemi[assegnazione.id] | join(", ") }}</strong>
-                {% endif %}
-            </div>
-            {% endfor %}
-        </div></div>
-        {% else %}
-        {% if notte %}<p>Nessuna stanza configurata.</p>{% endif %}
-        {% endfor %}
-    </section>
-
-    <section>
-        <h2 class="h4">Persone e nuclei</h2>
-        <label class="form-label">Cerca persona o referente
-            <input type="search" class="form-control" id="cerca-stanze">
-        </label>
-        <label class="form-label">Stato del nucleo
-            <select class="form-select" id="filtro-stanze">
-                <option value="tutti">Tutti</option>
-                <option value="attenzione">Da verificare o sistemare</option>
-                <option value="altri">Altri</option>
-            </select>
-        </label>
+        <h2 class="h4">Persone e sistemazioni</h2>
         {% for gruppo in gruppi %}
         <article class="card mb-3 gruppo-stanze" data-attenzione="{{ 'si' if gruppo.attenzione else 'no' }}" data-ricerca="{{ gruppo.famiglia.referente_nome }} {{ gruppo.famiglia.referente_cognome }} {% for r in gruppo.membri %}{{ r.persona.nome }} {{ r.persona.cognome }} {% endfor %}">
             <div class="card-body">
                 <h3 class="h5">Nucleo di {{ gruppo.famiglia.referente_nome }} {{ gruppo.famiglia.referente_cognome }}</h3>
                 {% if gruppo.attenzione %}<p><strong>Da verificare o sistemare.</strong></p>{% endif %}
                 {% if gruppo.proposte.motivo %}<p>{{ gruppo.proposte.motivo }}</p>{% endif %}
+                {% if stanza_selezionata and not gruppo.proposte.alternative and not gruppo.proposte.motivo %}
+                <p>Questa stanza non è proposta per l'intero nucleo. Valuta le notti e le assegnazioni individuali.</p>
+                {% endif %}
                 {% for alternativa in gruppo.proposte.alternative %}
                 <div class="border rounded p-2 mb-2">
                     <strong>Proposta: {{ alternativa.stanza.piano.edificio.nome }} / {{ alternativa.stanza.piano.nome }} / {{ alternativa.stanza.nome }}</strong>
                     <div>{{ alternativa.motivi | join(" ") }}</div>
                     <button type="button" class="btn btn-outline-primary btn-sm conferma-proposta"
+                            data-stanza="{{ alternativa.stanza.piano.edificio.nome }} / {{ alternativa.stanza.piano.nome }} / {{ alternativa.stanza.nome }}"
                             data-intervalli="{{ alternativa.intervalli | tojson | forceescape }}">Seleziona proposta</button>
                 </div>
                 {% endfor %}
                 {% for riga in gruppo.membri %}
-                <section class="border rounded p-3 mb-2">
+                <section class="border rounded p-3 mb-2 persona-stanza" data-persona-id="{{ riga.persona.id }}" data-persona-nome="{{ riga.persona.nome }} {{ riga.persona.cognome }}">
                     <h4 class="h6">{{ riga.persona.nome }} {{ riga.persona.cognome }}</h4>
                     {% if riga.persona.stato_iscrizione == "Annullata" %}<p><strong>Iscrizione annullata: verificare le assegnazioni.</strong></p>{% endif %}
                     {% if riga.dorme_altrove %}<p>Dorme altrove.</p>{% endif %}
@@ -94,6 +63,7 @@
                         <form method="post" action="/stanze/assegnazioni/rimuovi" class="rimozione-assegnazione d-inline">
                             <input type="hidden" name="token" value="{{ token }}">
                             <input type="hidden" name="assegnazione_id" value="{{ assegnazione.id }}">
+                            {% if stanza_selezionata %}<input type="hidden" name="contesto_stanza" value="{{ stanza_selezionata.id }}">{% endif %}
                             <button class="btn btn-outline-danger btn-sm">Rimuovi questa notte</button>
                         </form>
                     </div>
@@ -110,6 +80,7 @@
                     <form method="post" action="/stanze/altrove" class="mb-2">
                         <input type="hidden" name="token" value="{{ token }}">
                         <input type="hidden" name="partecipante_id" value="{{ riga.persona.id }}">
+                        {% if stanza_selezionata %}<input type="hidden" name="contesto_stanza" value="{{ stanza_selezionata.id }}">{% endif %}
                         <input type="hidden" name="dorme_altrove" value="{{ 'false' if riga.dorme_altrove else 'true' }}">
                         <button class="btn btn-outline-secondary btn-sm">{{ "Da sistemare nella struttura" if riga.dorme_altrove else "Indica che dorme altrove" }}</button>
                     </form>
@@ -119,7 +90,7 @@
                             <select class="form-select" name="stanza_id" required>
                                 <option value="">Seleziona</option>
                                 {% for stanza in quadro.stanze %}
-                                <option value="{{ stanza.id }}">{{ stanza.piano.edificio.nome }} / {{ stanza.piano.nome }} / {{ stanza.nome }}</option>
+                                <option value="{{ stanza.id }}" {% if stanza.piano.edificio.richiede_verifica %}disabled{% elif stanza_selezionata and stanza.id == stanza_selezionata.id %}selected{% endif %}>{{ stanza.piano.edificio.nome }} / {{ stanza.piano.nome }} / {{ stanza.nome }}{% if stanza.piano.edificio.richiede_verifica %} · Da verificare{% endif %}</option>
                                 {% endfor %}
                             </select>
                         </label>

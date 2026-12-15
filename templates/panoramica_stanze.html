@@ -1,0 +1,56 @@
+<!DOCTYPE html>
+<html lang="it">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>{{ title }}</title>
+    <link rel="icon" type="image/png" href="{{ url_for('static', path='/img/logo-cun-blu.png') }}">
+    <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/bootstrap@5.3.3/dist/css/bootstrap.min.css">
+    <link rel="stylesheet" href="{{ url_for('static', path='/css/style.css') }}">
+</head>
+<body class="bg-light operator-page">
+{% include "_nav.html" %}
+<main class="container pb-4">
+    <p>Edizione {{ edizione.anno }}. Le assegnazioni richiedono sempre la conferma dell'operatore.</p>
+    <div class="row g-3 mb-4">
+        <div class="col-md-4"><div class="card h-100"><div class="card-body">
+            <strong class="h3">{{ riepilogo.da_sistemare }}</strong><p>Persone con notti da sistemare</p>
+            <a href="/stanze/persone">Apri persone e nuclei</a>
+        </div></div></div>
+        <div class="col-md-4"><div class="card h-100"><div class="card-body">
+            <strong class="h3">{{ riepilogo.da_verificare }}</strong><p>Persone con dati o assegnazioni da verificare</p>
+            <a href="/stanze/persone">Consulta i casi</a>
+        </div></div></div>
+        <div class="col-md-4"><div class="card h-100"><div class="card-body">
+            <strong class="h3">{{ sintesi | length }}</strong><p>Edifici configurati</p>
+            <a href="/stanze/riepilogo">Riepilogo per stampa e download</a>
+        </div></div></div>
+    </div>
+    <section class="card"><div class="card-body">
+        <h2 class="h4">Occupazione per edificio e notte</h2>
+        <p>Occupati nelle stanze disponibili / capienza disponibile. Eventuali assegnazioni in stanze indisponibili sono segnalate a parte.</p>
+        {% if not notti %}<p>Non ci sono notti configurate o determinabili.</p>{% endif %}
+        <p class="scroll-hint">Scorri la tabella per vedere tutte le notti.</p>
+        <div class="table-responsive table-scroll" tabindex="0" role="region" aria-label="Occupazione per edificio e notte">
+            <table class="table align-middle">
+                <thead><tr><th scope="col">Edificio</th>{% for notte in notti %}<th scope="col">{{ notte.strftime("%d/%m") }}</th>{% endfor %}</tr></thead>
+                <tbody>
+                {% for riga in sintesi %}
+                <tr>
+                    <th scope="row"><a href="/stanze/edifici/{{ riga.edificio.id }}">{{ riga.edificio.nome }}</a>{% if riga.edificio.richiede_verifica %} · Da verificare{% endif %}</th>
+                    {% for giorno in riga.notti %}
+                    <td>
+                        {{ giorno.occupati_disponibili }} / {{ giorno.capienza_disponibile }}
+                        {% if giorno.occupati_indisponibili %}<span class="text-danger">· {{ giorno.occupati_indisponibili }} in stanze indisponibili</span>{% endif %}
+                        {% if giorno.conflitti %}<strong>· {{ giorno.conflitti }} da verificare</strong>{% endif %}
+                    </td>
+                    {% endfor %}
+                </tr>
+                {% else %}<tr><td colspan="{{ notti | length + 1 }}">Nessun edificio configurato.</td></tr>{% endfor %}
+                </tbody>
+            </table>
+        </div>
+    </div></section>
+</main>
+</body>
+</html>

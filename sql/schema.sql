@@ -101,6 +101,7 @@ CREATE TABLE IF NOT EXISTS edifici_stanze (
     nome TEXT NOT NULL,
     indisponibile BOOLEAN NOT NULL DEFAULT FALSE,
     zona_giovani BOOLEAN NOT NULL DEFAULT FALSE,
+    richiede_verifica BOOLEAN NOT NULL DEFAULT FALSE,
     CONSTRAINT uq_edifici_stanze_edizione_nome UNIQUE (edizione_id, nome),
     CONSTRAINT ck_edifici_stanze_nome CHECK (length(trim(nome)) > 0)
 );

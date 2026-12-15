@@ -50,6 +50,8 @@ from app.gestione_stanze import (
     notti_ordinarie as _notti_ordinarie,
     posti_liberi_stanza as _posti_liberi_stanza,
     quadro_sistemazioni,
+    riepilogo_persone,
+    sintesi_per_edificio,
     stanza_disponibile as _stanza_disponibile,
     suggerimenti_nucleo,
 )
@@ -98,7 +100,7 @@ from app.ricerca_partecipanti import (
     conta_risultati,
     ricerca_partecipanti,
 )
-from app.schemas import IscrizioneFamigliaRequest, RichiestaAssegnazioniStanze
+from app.schemas import IscrizioneFamigliaRequest, RichiestaAssegnazioniStanze, RichiestaStanzeMultiple
 from app.storage_service import StorageServiceError, carica_file, elimina_file, scarica_file
 
 load_dotenv()
@@ -2055,7 +2057,9 @@ def _struttura_stanze_query(db: Session, edizione_id: int, tipo: str):
 
 @app.get("/stanze/configurazione")
 def configurazione_stanze(
-    request: Request, notte: date | None = None, db: Session = Depends(get_db)
+    request: Request, notte: date | None = None, db: Session = Depends(get_db),
+    edificio_id: int | None = None, piano_id: int | None = None,
+    origine_id: int | None = None,
 ):
     username, redirect = _richiedi_admin_attuale(request, db)
     if redirect:
@@ -2070,6 +2074,24 @@ def configurazione_stanze(
         .order_by(EdificioStanze.nome, EdificioStanze.id)
         .all()
     )
+    origini = (
+        db.query(Edizione).filter(Edizione.stato == "chiusa", Edizione.anno < edizione.anno)
+        .order_by(Edizione.anno.desc(), Edizione.id.desc()).all()
+    )
+    origine = next((e for e in origini if e.id == origine_id), None)
+    if origine_id is not None and origine is None:
+        raise HTTPException(status_code=404, detail="Edizione di origine non valida.")
+    anteprima = _anteprima_copia_edifici(db, edizione.id, origine.id) if origine else None
+    edificio_selezionato = next((e for e in edifici if e.id == edificio_id), None)
+    if edificio_id is not None and edificio_selezionato is None:
+        raise HTTPException(status_code=404, detail="Edificio non trovato nell'edizione attiva.")
+    if piano_id is not None and edificio_selezionato is None:
+        raise HTTPException(status_code=422, detail="Seleziona prima un edificio.")
+    piano_selezionato = next(
+        (p for p in edificio_selezionato.piani if p.id == piano_id), None
+    ) if edificio_selezionato else None
+    if piano_id is not None and piano_selezionato is None:
+        raise HTTPException(status_code=404, detail="Piano non trovato nell'edificio selezionato.")
     periodi = db.query(PeriodoEvento).filter(PeriodoEvento.edizione_id == edizione.id).all()
     date_inizio = [periodo.data_inizio for periodo in periodi if periodo.data_inizio]
     date_fine = [periodo.data_fine for periodo in periodi if periodo.data_fine]
@@ -2092,6 +2114,11 @@ def configurazione_stanze(
             "username": username,
             "edizione": edizione,
             "edifici": edifici,
+            "origini": origini,
+            "origine": origine,
+            "anteprima_copia": anteprima,
+            "edificio_selezionato": edificio_selezionato,
+            "piano_selezionato": piano_selezionato,
             "notte": notte,
             "inizio": inizio,
             "fine": fine,
@@ -2099,6 +2126,95 @@ def configurazione_stanze(
             "token": crea_token_edizioni(username),
         },
     )
+
+
+def _anteprima_copia_edifici(db: Session, destinazione_id: int, origine_id: int) -> dict:
+    edifici_origine = (
+        db.query(EdificioStanze)
+        .options(joinedload(EdificioStanze.piani).joinedload(PianoStanze.stanze))
+        .filter_by(edizione_id=origine_id).order_by(EdificioStanze.nome, EdificioStanze.id).all()
+    )
+    presenti = {nome for (nome,) in db.query(EdificioStanze.nome).filter_by(edizione_id=destinazione_id).all()}
+    return {
+        "da_copiare": [edificio for edificio in edifici_origine if edificio.nome not in presenti],
+        "esclusi": [edificio for edificio in edifici_origine if edificio.nome in presenti],
+    }
+
+
+@app.post("/stanze/configurazione/copia")
+def copia_edifici_stanze(
+    request: Request, origine_id: int = Form(...), token: str = Form(...),
+    edifici_ids: list[int] = Form(...), db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    if not verifica_token_edizioni(token, username):
+        raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
+    edizione = _edizione_stanze_scrittura(db)
+    origine = db.query(Edizione).filter(
+        Edizione.id == origine_id, Edizione.stato == "chiusa", Edizione.anno < edizione.anno,
+    ).one_or_none()
+    if not origine:
+        raise HTTPException(status_code=404, detail="Edizione di origine non valida.")
+    anteprima = _anteprima_copia_edifici(db, edizione.id, origine.id)
+    da_copiare = anteprima["da_copiare"]
+    if not da_copiare or len(edifici_ids) != len(da_copiare) or set(edifici_ids) != {e.id for e in da_copiare}:
+        raise HTTPException(status_code=409, detail="La struttura è cambiata: ricarica l'anteprima prima di copiare.")
+    try:
+        for edificio in da_copiare:
+            nuovo = EdificioStanze(
+                edizione_id=edizione.id, nome=edificio.nome,
+                zona_giovani=edificio.zona_giovani, richiede_verifica=True,
+            )
+            db.add(nuovo)
+            for piano in edificio.piani:
+                nuovo_piano = PianoStanze(edificio=nuovo, nome=piano.nome, zona_giovani=piano.zona_giovani)
+                db.add(nuovo_piano)
+                for stanza in piano.stanze:
+                    db.add(Stanza(
+                        piano=nuovo_piano, nome=stanza.nome,
+                        capienza=stanza.capienza, zona_giovani=stanza.zona_giovani,
+                    ))
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Copia non riuscita: la struttura è cambiata o contiene dati non validi.") from exc
+    return RedirectResponse(url="/stanze/configurazione?ok=1", status_code=303)
+
+
+@app.post("/stanze/configurazione/verifica")
+def verifica_edificio_stanze(
+    request: Request, edificio_id: int = Form(...), token: str = Form(...),
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    if not verifica_token_edizioni(token, username):
+        raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
+    edizione = _edizione_stanze_scrittura(db)
+    edificio = db.query(EdificioStanze).filter_by(id=edificio_id, edizione_id=edizione.id).one_or_none()
+    if not edificio:
+        raise HTTPException(status_code=404, detail="Edificio non trovato nell'edizione attiva.")
+    if not edificio.richiede_verifica:
+        raise HTTPException(status_code=409, detail="L'edificio non richiede una verifica.")
+    edificio.richiede_verifica = False
+    db.commit()
+    return RedirectResponse(url=_url_configurazione_stanze("edificio", edificio), status_code=303)
+
+
+def _url_configurazione_stanze(tipo: str, oggetto, notte: date | None = None) -> str:
+    if tipo == "edificio":
+        parametri = {"edificio_id": oggetto.id}
+    elif tipo == "piano":
+        parametri = {"edificio_id": oggetto.edificio_id, "piano_id": oggetto.id}
+    else:
+        parametri = {"edificio_id": oggetto.piano.edificio_id, "piano_id": oggetto.piano_id}
+    parametri["ok"] = "1"
+    if notte:
+        parametri["notte"] = notte.isoformat()
+    return "/stanze/configurazione?" + urlencode(parametri)
 
 
 @app.post("/stanze/configurazione")
@@ -2165,7 +2281,37 @@ def salva_configurazione_stanze(
     except IntegrityError as exc:
         db.rollback()
         raise HTTPException(status_code=409, detail="Identificazione già utilizzata o dati non validi.") from exc
-    return RedirectResponse(url="/stanze/configurazione?ok=1", status_code=303)
+    return RedirectResponse(url=_url_configurazione_stanze(tipo, oggetto), status_code=303)
+
+
+@app.post("/stanze/configurazione/multipla")
+def crea_stanze_multiple(
+    payload: RichiestaStanzeMultiple, request: Request, db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    if not verifica_token_edizioni(payload.token, username):
+        raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
+    edizione = _edizione_stanze_scrittura(db)
+    piano = (
+        db.query(PianoStanze).join(PianoStanze.edificio)
+        .filter(PianoStanze.id == payload.piano_id, EdificioStanze.edizione_id == edizione.id)
+        .with_for_update(of=PianoStanze).one_or_none()
+    )
+    if not piano:
+        raise HTTPException(status_code=404, detail="Piano non trovato nell'edizione attiva.")
+    nomi = [stanza.nome for stanza in payload.stanze]
+    esistenti = db.query(Stanza.nome).filter(Stanza.piano_id == piano.id, Stanza.nome.in_(nomi)).all()
+    if esistenti:
+        raise HTTPException(status_code=409, detail="Uno o più nomi sono già utilizzati nel piano.")
+    db.add_all([Stanza(piano_id=piano.id, nome=stanza.nome, capienza=stanza.capienza) for stanza in payload.stanze])
+    try:
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Stanze già presenti o dati non validi: ricarica e riprova.") from exc
+    return {"status": "ok", "url": _url_configurazione_stanze("piano", piano)}
 
 
 @app.post("/stanze/indisponibilita")
@@ -2188,7 +2334,8 @@ def salva_indisponibilita_stanze(
         raise HTTPException(status_code=422, detail="Intervallo o operazione non validi.")
     edizione = _edizione_stanze_scrittura(db)
     query, modello = _struttura_stanze_query(db, edizione.id, tipo)
-    if not query.filter(modello.id == oggetto_id).one_or_none():
+    oggetto = query.filter(modello.id == oggetto_id).one_or_none()
+    if not oggetto:
         raise HTTPException(status_code=404, detail="Struttura non trovata nell'edizione attiva.")
     periodi = db.query(PeriodoEvento).filter(PeriodoEvento.edizione_id == edizione.id).all()
     date_inizio = [periodo.data_inizio for periodo in periodi if periodo.data_inizio]
@@ -2217,7 +2364,7 @@ def salva_indisponibilita_stanze(
                 break
             notte += timedelta(days=1)
     db.commit()
-    return RedirectResponse(url=f"/stanze/configurazione?ok=1&notte={inizio.isoformat()}", status_code=303)
+    return RedirectResponse(url=_url_configurazione_stanze(tipo, oggetto, inizio), status_code=303)
 
 
 def _richiedi_consultazione_stanze(request: Request, db: Session):
@@ -2228,20 +2375,21 @@ def _richiedi_assegnazione_stanze(request: Request, db: Session):
     return _richiedi_operatore_attuale(request, db)
 
 
-@app.get("/stanze")
-def pagina_stanze(request: Request, notte: date | None = None, db: Session = Depends(get_db)):
+def _verifica_contesto_stanza(db: Session, edizione_id: int, stanza_id: int | None):
+    if stanza_id is not None:
+        stanze, _ = _struttura_stanze_query(db, edizione_id, "stanza")
+        if not stanze.filter(Stanza.id == stanza_id).one_or_none():
+            raise HTTPException(status_code=404, detail="Stanza non trovata nell'edizione attiva.")
+
+
+def _dati_viste_stanze(request: Request, db: Session):
     username, redirect = _richiedi_consultazione_stanze(request, db)
     if redirect:
-        return redirect
+        return None, redirect
     edizione = db.query(Edizione).filter_by(stato="attiva").one_or_none()
     if not edizione:
         raise HTTPException(status_code=409, detail="Nessuna edizione attiva.")
-    if notte is None:
-        notte = (
-            db.query(func.min(PeriodoEvento.data_inizio))
-            .filter(PeriodoEvento.edizione_id == edizione.id).scalar()
-        )
-    quadro = quadro_sistemazioni(db, edizione.id, notte)
+    quadro = quadro_sistemazioni(db, edizione.id, None)
     nuclei = {}
     for riga in quadro["persone"]:
         persona = riga["persona"]
@@ -2264,14 +2412,92 @@ def pagina_stanze(request: Request, notte: date | None = None, db: Session = Dep
         gruppo["famiglia"].referente_nome.casefold(),
         gruppo["famiglia"].id,
     ))
+    edifici = (
+        db.query(EdificioStanze).filter_by(edizione_id=edizione.id)
+        .order_by(EdificioStanze.nome, EdificioStanze.id).all()
+    )
+    periodi = db.query(PeriodoEvento).filter_by(edizione_id=edizione.id).all()
+    notti = set()
+    for periodo in periodi:
+        if periodo.data_inizio and periodo.data_fine and periodo.data_inizio <= periodo.data_fine:
+            notti.update(_notti_ordinarie(periodo.data_inizio, periodo.data_fine))
+    for riga in quadro["persone"]:
+        notti.update(riga["notti_previste"])
+    notti.update(notte for _, notte in quadro["occupazioni"])
+    notti = sorted(notti)
+    return {
+        "username": username, "edizione": edizione, "quadro": quadro, "gruppi": gruppi,
+        "notti": notti, "sintesi": sintesi_per_edificio(quadro, edifici, notti),
+        "riepilogo": riepilogo_persone(quadro), "token": crea_token_edizioni(username),
+    }, None
+
+
+def _risposta_viste_stanze(request: Request, nome: str, dati: dict):
+    risposta = templates.TemplateResponse(request=request, name=nome, context=dati)
+    risposta.headers["Cache-Control"] = "no-store"
+    return risposta
+
+
+@app.get("/stanze")
+def pagina_stanze(request: Request, notte: date | None = None, db: Session = Depends(get_db)):
+    dati, redirect = _dati_viste_stanze(request, db)
+    if redirect:
+        return redirect
+    dati["title"] = "Gestione stanze"
+    dati["notte"] = notte
+    return _risposta_viste_stanze(request, "panoramica_stanze.html", dati)
+
+
+@app.get("/stanze/edifici/{edificio_id}")
+def pagina_edificio_stanze(edificio_id: int, request: Request, db: Session = Depends(get_db)):
+    dati, redirect = _dati_viste_stanze(request, db)
+    if redirect:
+        return redirect
+    edificio = next((riga for riga in dati["sintesi"] if riga["edificio"].id == edificio_id), None)
+    if edificio is None:
+        raise HTTPException(status_code=404, detail="Edificio non trovato nell'edizione attiva.")
+    dati.update({"title": f"Edificio {edificio['edificio'].nome}", "edificio": edificio})
+    return _risposta_viste_stanze(request, "edificio_stanze.html", dati)
+
+
+@app.get("/stanze/persone")
+def pagina_persone_stanze(
+    request: Request, db: Session = Depends(get_db), stanza_id: int | None = None,
+):
+    dati, redirect = _dati_viste_stanze(request, db)
+    if redirect:
+        return redirect
+    stanza = next((s for s in dati["quadro"]["stanze"] if s.id == stanza_id), None)
+    if stanza_id is not None and stanza is None:
+        raise HTTPException(status_code=404, detail="Stanza non trovata nell'edizione attiva.")
+    dati["title"] = "Persone e nuclei"
+    dati["stanza_selezionata"] = stanza
+    return _risposta_viste_stanze(request, "persone_stanze.html", dati)
+
+
+@app.get("/stanze/nuclei/{famiglia_id}")
+def pagina_nucleo_stanze(
+    famiglia_id: int, request: Request, db: Session = Depends(get_db), stanza_id: int | None = None,
+):
+    dati, redirect = _dati_viste_stanze(request, db)
+    if redirect:
+        return redirect
+    gruppo = next((g for g in dati["gruppi"] if g["famiglia"].id == famiglia_id), None)
+    if gruppo is None:
+        raise HTTPException(status_code=404, detail="Nucleo non trovato nell'edizione attiva.")
+    stanza = next((s for s in dati["quadro"]["stanze"] if s.id == stanza_id), None)
+    if stanza_id is not None and stanza is None:
+        raise HTTPException(status_code=404, detail="Stanza non trovata nell'edizione attiva.")
+    if stanza:
+        gruppo["proposte"] = {
+            "alternative": [a for a in gruppo["proposte"]["alternative"] if a["stanza"].id == stanza.id],
+            "motivo": gruppo["proposte"]["motivo"],
+        }
+    dati.update({"title": "Dettaglio nucleo", "gruppi": [gruppo], "notte": None, "stanza_selezionata": stanza})
     risposta = templates.TemplateResponse(
         request=request,
         name="stanze.html",
-        context={
-            "title": "Gestione stanze", "username": username, "edizione": edizione,
-            "notte": notte, "quadro": quadro, "gruppi": gruppi,
-            "token": crea_token_edizioni(username),
-        },
+        context=dati,
     )
     risposta.headers["Cache-Control"] = "no-store"
     return risposta
@@ -2284,6 +2510,7 @@ def segnala_pernottamento_altrove(
     dorme_altrove: bool = Form(...),
     token: str = Form(...),
     db: Session = Depends(get_db),
+    contesto_stanza: Annotated[int | None, Form()] = None,
 ):
     username, redirect = _richiedi_assegnazione_stanze(request, db)
     if redirect:
@@ -2291,6 +2518,7 @@ def segnala_pernottamento_altrove(
     if not verifica_token_edizioni(token, username):
         raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
     edizione = _edizione_stanze_scrittura(db)
+    _verifica_contesto_stanza(db, edizione.id, contesto_stanza)
     partecipante = (
         db.query(Partecipante).join(Partecipante.famiglia)
         .filter(Partecipante.id == partecipante_id, Famiglia.edizione_id == edizione.id)
@@ -2303,8 +2531,12 @@ def segnala_pernottamento_altrove(
         sistemazione = SistemazionePartecipante(partecipante_id=partecipante_id)
         db.add(sistemazione)
     sistemazione.dorme_altrove = dorme_altrove
+    famiglia_id = partecipante.famiglia_id
     db.commit()
-    return RedirectResponse(url="/stanze", status_code=303)
+    url = f"/stanze/nuclei/{famiglia_id}"
+    if contesto_stanza is not None:
+        url += f"?stanza_id={contesto_stanza}"
+    return RedirectResponse(url=url, status_code=303)
 
 
 @app.post("/stanze/assegnazioni")
@@ -2330,6 +2562,7 @@ def rimuovi_assegnazione_stanza(
     assegnazione_id: int = Form(...),
     token: str = Form(...),
     db: Session = Depends(get_db),
+    contesto_stanza: Annotated[int | None, Form()] = None,
 ):
     username, redirect = _richiedi_assegnazione_stanze(request, db)
     if redirect:
@@ -2337,6 +2570,7 @@ def rimuovi_assegnazione_stanza(
     if not verifica_token_edizioni(token, username):
         raise HTTPException(status_code=403, detail="Richiesta non valida. Ricarica la pagina e riprova.")
     edizione = _edizione_stanze_scrittura(db)
+    _verifica_contesto_stanza(db, edizione.id, contesto_stanza)
     assegnazione = (
         db.query(AssegnazioneStanza)
         .join(AssegnazioneStanza.partecipante).join(Partecipante.famiglia)
@@ -2345,9 +2579,13 @@ def rimuovi_assegnazione_stanza(
     )
     if not assegnazione:
         raise HTTPException(status_code=404, detail="Assegnazione non trovata nell'edizione attiva.")
+    famiglia_id = assegnazione.partecipante.famiglia_id
     db.delete(assegnazione)
     db.commit()
-    return RedirectResponse(url="/stanze", status_code=303)
+    url = f"/stanze/nuclei/{famiglia_id}"
+    if contesto_stanza is not None:
+        url += f"?stanza_id={contesto_stanza}"
+    return RedirectResponse(url=url, status_code=303)
 
 
 def _dati_riepilogo_stanze(request: Request, db: Session):

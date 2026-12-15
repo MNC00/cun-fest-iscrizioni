@@ -28,7 +28,7 @@ def notti_ordinarie(arrivo: date | None, partenza: date | None) -> list[date]:
 def stanza_disponibile(stanza: Stanza, indisponibilita: list[IndisponibilitaStanze]) -> bool:
     piano = stanza.piano
     edificio = piano.edificio
-    if stanza.indisponibile or piano.indisponibile or edificio.indisponibile:
+    if stanza.indisponibile or piano.indisponibile or edificio.indisponibile or edificio.richiede_verifica:
         return False
     return not any(
         elemento.stanza_id == stanza.id
@@ -165,6 +165,58 @@ def quadro_sistemazioni(db: Session, edizione_id: int, notte: date | None) -> di
     }
 
 
+def sintesi_per_edificio(quadro: dict, edifici: list[EdificioStanze], notti: list[date]) -> list[dict]:
+    stanze_per_edificio = defaultdict(list)
+    for stanza in quadro["stanze"]:
+        stanze_per_edificio[stanza.piano.edificio_id].append(stanza)
+
+    sintesi = []
+    for edificio in edifici:
+        stanze = stanze_per_edificio[edificio.id]
+        notti_edificio = []
+        for notte in notti:
+            capienza_disponibile = 0
+            occupati_disponibili = 0
+            occupati_indisponibili = 0
+            conflitti = 0
+            dettagli = []
+            for stanza in stanze:
+                occupanti = quadro["occupazioni"].get((stanza.id, notte), [])
+                disponibile = stanza_disponibile(stanza, quadro["indisponibilita_per_notte"].get(notte, []))
+                problemi = [a for a in occupanti if quadro["problemi"].get(a.id)]
+                if disponibile:
+                    capienza_disponibile += stanza.capienza
+                    occupati_disponibili += len(occupanti)
+                else:
+                    occupati_indisponibili += len(occupanti)
+                conflitti += len(problemi)
+                dettagli.append({
+                    "stanza": stanza, "occupanti": occupanti, "disponibile": disponibile,
+                    "posti_liberi": max(0, stanza.capienza - len(occupanti)) if disponibile else 0,
+                    "problemi": problemi,
+                })
+            notti_edificio.append({
+                "notte": notte, "capienza_disponibile": capienza_disponibile,
+                "occupati_disponibili": occupati_disponibili,
+                "occupati_indisponibili": occupati_indisponibili,
+                "conflitti": conflitti, "stanze": dettagli,
+            })
+        sintesi.append({"edificio": edificio, "stanze": stanze, "notti": notti_edificio})
+    return sintesi
+
+
+def riepilogo_persone(quadro: dict) -> dict:
+    da_sistemare = set()
+    da_verificare = set()
+    for riga in quadro["persone"]:
+        persona_id = riga["persona"].id
+        if riga["notti_mancanti"]:
+            da_sistemare.add(persona_id)
+        if riga["errore_date"] or any(riga["problemi"].get(a.id) for a in riga["assegnazioni"]):
+            da_verificare.add(persona_id)
+    return {"da_sistemare": len(da_sistemare), "da_verificare": len(da_verificare)}
+
+
 def suggerimenti_nucleo(quadro: dict, famiglia_id: int) -> dict:
     membri = [
         riga for riga in quadro["persone"]
@@ -263,6 +315,8 @@ def applica_assegnazioni(
     stanze_per_id = {stanza.id: stanza for stanza in stanze}
     if len(stanze_per_id) != len(stanze_ids):
         raise HTTPException(status_code=404, detail="Una stanza non appartiene all'edizione attiva.")
+    if any(stanza.piano.edificio.richiede_verifica for stanza in stanze):
+        raise HTTPException(status_code=409, detail="L'edificio deve essere verificato da un amministratore prima delle assegnazioni.")
 
     persone_selezionate = (
         db.query(Partecipante)

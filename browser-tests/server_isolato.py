@@ -122,6 +122,15 @@ main.invia_aggiornamento_prezzo = email_simulata
 
 with database.SessionLocal() as db:
     edizione = Edizione(anno=2030, stato="attiva")
+    storico_stanze = Edizione(anno=2029, stato="chiusa")
+    piano_storico = PianoStanze(
+        edificio=EdificioStanze(edizione=storico_stanze, nome="Copia fittizia", zona_giovani=True),
+        nome="Piano fittizio",
+    )
+    db.add_all([
+        EdificioStanze(edizione=storico_stanze, nome="Alloggio fittizio"),
+        Stanza(piano=piano_storico, nome="Stanza fittizia", capienza=4),
+    ])
     famiglia = Famiglia(
         edizione=edizione,
         referente_nome="Annullamento",

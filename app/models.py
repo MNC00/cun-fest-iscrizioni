@@ -164,6 +164,7 @@ class EdificioStanze(Base):
     nome = Column(String, nullable=False)
     indisponibile = Column(Boolean, nullable=False, default=False, server_default=text("false"))
     zona_giovani = Column(Boolean, nullable=False, default=False, server_default=text("false"))
+    richiede_verifica = Column(Boolean, nullable=False, default=False, server_default=text("false"))
 
     edizione = relationship("Edizione")
     piani = relationship("PianoStanze", back_populates="edificio")

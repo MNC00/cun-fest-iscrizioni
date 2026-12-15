@@ -67,6 +67,31 @@ Per il reset annuale (nuova edizione del festival) vedi
 
 Gli stati di un'iscrizione sono solo `Attiva` (prezzo calcolato), `Da_calcolare` e `Annullata`. Su un database esistente esegui `sql/alter_partecipanti_stati_iscrizione.sql` **prima** di distribuire questa versione: riclassifica i vecchi stati e aggiunge il vincolo che ammette solo questi tre valori.
 
+### Stanze: copia e verifica degli edifici
+
+Un amministratore può scegliere un'edizione precedente chiusa in
+**Strutture**, consultare l'anteprima e copiare gli edifici mancanti.
+Edifici già presenti non vengono modificati; assegnazioni e indisponibilità
+non vengono copiate. Ogni edificio copiato è «Da verificare»: prima di
+confermarlo singolarmente, registrare le nuove indisponibilità anche per
+piano, stanza o notte. Fino alla conferma non è possibile assegnarvi persone.
+
+Su un database esistente occorre applicare una sola volta
+`sql/alter_stanze_verifica_edifici.sql` **prima** di distribuire il codice;
+gli edifici preesistenti restano utilizzabili e non sono dichiarati
+verificati. L'istruzione di migrazione è stata provata su SQLite e PostgreSQL
+isolati con dati inventati; ciò non garantisce la compatibilità con un database
+esistente. Operazioni reali, backup, migrazione e distribuzione richiedono
+conferma esplicita e devono essere eseguiti da un responsabile.
+
+Prima di intervenire, predisporre un backup verificabile secondo le procedure
+del servizio. Se occorre ripristinare, fermare prima le scritture e concordare
+il ripristino con il responsabile: tornare al codice precedente non annulla
+copie, verifiche o assegnazioni già salvate. Il vecchio codice non applica il
+blocco «Da verificare»; non rimetterlo in esercizio con edifici non verificati
+senza una procedura che impedisca nuove assegnazioni. Non eliminare la colonna
+alla cieca: si perderebbe lo stato di verifica.
+
 ## Storage (ricevute di pagamento)
 
 Render (piano free) ha un filesystem effimero: i file caricati non

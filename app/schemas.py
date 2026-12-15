@@ -94,3 +94,28 @@ class RichiestaAssegnazioniStanze(BaseModel):
     intervalli: List[IntervalloAssegnazioneStanza] = Field(min_length=1)
     token: str
     conferma: Optional[str] = None
+
+
+class NuovaStanzaMultipla(BaseModel):
+    nome: str
+    capienza: int = Field(gt=0, strict=True)
+
+    @model_validator(mode="after")
+    def valida_nome(self) -> "NuovaStanzaMultipla":
+        self.nome = self.nome.strip()
+        if not self.nome:
+            raise ValueError("Il nome della stanza è obbligatorio.")
+        return self
+
+
+class RichiestaStanzeMultiple(BaseModel):
+    piano_id: int = Field(gt=0, strict=True)
+    stanze: List[NuovaStanzaMultipla] = Field(min_length=1, max_length=500)
+    token: str
+
+    @model_validator(mode="after")
+    def valida_nomi(self) -> "RichiestaStanzeMultiple":
+        nomi = [stanza.nome for stanza in self.stanze]
+        if len(nomi) != len(set(nomi)):
+            raise ValueError("I nomi delle stanze devono essere distinti nel piano.")
+        return self

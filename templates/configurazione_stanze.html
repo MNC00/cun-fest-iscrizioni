@@ -61,50 +61,136 @@
 {% endif %}
 {% endmacro %}
 <main class="container pb-4">
+    <p>
+        <a href="/stanze">Panoramica</a> / <a href="/stanze/configurazione">Strutture</a>
+        {% if edificio_selezionato %}/ <a href="/stanze/configurazione?edificio_id={{ edificio_selezionato.id }}">{{ edificio_selezionato.nome }}</a>{% endif %}
+        {% if piano_selezionato %}/ {{ piano_selezionato.nome }}{% endif %}
+    </p>
     <p>Configurazione dell'edizione {{ edizione.anno }}. Verifica le disponibilità con il custode per ogni edizione.</p>
     {% if request.query_params.get('ok') == '1' %}
     <div class="alert alert-success" role="status">Configurazione salvata.</div>
     {% endif %}
     <form method="get" action="/stanze/configurazione" class="mb-3">
+        {% if edificio_selezionato %}<input type="hidden" name="edificio_id" value="{{ edificio_selezionato.id }}">{% endif %}
+        {% if piano_selezionato %}<input type="hidden" name="piano_id" value="{{ piano_selezionato.id }}">{% endif %}
         <label class="form-label">Notte da verificare
             <input type="date" class="form-control" name="notte" value="{{ notte.isoformat() if notte else '' }}" required>
         </label>
         <button type="submit" class="btn btn-outline-primary btn-sm">Mostra disponibilità</button>
     </form>
-    <h2 class="h5">Aggiungi edificio</h2>
-    {{ struttura("edificio") }}
-    {% for edificio in edifici %}
-    <section class="card mb-3">
-        <div class="card-body">
-            <h2 class="h5">Edificio {{ edificio.nome }}</h2>
-            {{ struttura("edificio", edificio) }}
-            {{ intervallo("edificio", edificio) }}
-            <h3 class="h6">Aggiungi piano</h3>
-            {{ struttura("piano", padre=edificio) }}
-            {% for piano in edificio.piani | sort(attribute="nome") %}
-            <section class="ms-3">
-                <h3 class="h6">Piano {{ piano.nome }}</h3>
-                {{ struttura("piano", piano) }}
-                {{ intervallo("piano", piano) }}
-                <h4 class="h6">Aggiungi stanza</h4>
-                {{ struttura("stanza", padre=piano) }}
-                {% for stanza in piano.stanze | sort(attribute="nome") %}
-                <section class="ms-3">
-                    <h4 class="h6">Stanza {{ stanza.nome }}</h4>
-                    {% if notte %}
-                    <p>Notte {{ notte.isoformat() }}: <strong>{{ "disponibile" if disponibilita[stanza.id] else "indisponibile" }}</strong></p>
-                    {% endif %}
-                    {{ struttura("stanza", stanza) }}
-                    {{ intervallo("stanza", stanza) }}
-                </section>
-                {% endfor %}
-            </section>
-            {% endfor %}
+    {% if not edificio_selezionato %}
+    <section class="card mb-3"><div class="card-body">
+        <h2 class="h5">Edifici</h2>
+        <ul>{% for edificio in edifici %}
+            <li><a href="/stanze/configurazione?edificio_id={{ edificio.id }}">{{ edificio.nome }}</a> · {{ edificio.piani | length }} piani{% if edificio.richiede_verifica %} · Da verificare{% endif %}</li>
+        {% else %}<li>Nessun edificio configurato per questa edizione.</li>{% endfor %}</ul>
+        <details><summary>Aggiungi edificio</summary>{{ struttura("edificio") }}</details>
+        {% if origini %}
+        <h3 class="h6 mt-3">Copia da un'edizione precedente</h3>
+        <form method="get" action="/stanze/configurazione">
+            <label class="form-label">Edizione di origine
+                <select class="form-select" name="origine_id" required>
+                    <option value="">Seleziona un'edizione</option>
+                    {% for opzione in origini %}<option value="{{ opzione.id }}" {% if origine and origine.id == opzione.id %}selected{% endif %}>{{ opzione.anno }}</option>{% endfor %}
+                </select>
+            </label>
+            <button type="submit" class="btn btn-outline-primary btn-sm">Mostra anteprima</button>
+        </form>
+        {% if anteprima_copia %}
+        <h4 class="h6 mt-3">Anteprima copia da {{ origine.anno }}</h4>
+        <p>Da aggiungere: {% for edificio in anteprima_copia.da_copiare %}{{ edificio.nome }}{% if not loop.last %}, {% endif %}{% else %}nessuno{% endfor %}.</p>
+        <p>Già presenti, non modificati: {% for edificio in anteprima_copia.esclusi %}{{ edificio.nome }}{% if not loop.last %}, {% endif %}{% else %}nessuno{% endfor %}.</p>
+        <p>Non vengono copiate assegnazioni né indisponibilità. Ogni edificio copiato dovrà essere verificato prima delle assegnazioni.</p>
+        {% if anteprima_copia.da_copiare %}
+        <form method="post" action="/stanze/configurazione/copia">
+            <input type="hidden" name="token" value="{{ token }}">
+            <input type="hidden" name="origine_id" value="{{ origine.id }}">
+            {% for edificio in anteprima_copia.da_copiare %}<input type="hidden" name="edifici_ids" value="{{ edificio.id }}">{% endfor %}
+            <button type="submit" class="btn btn-primary btn-sm">Conferma copia</button>
+        </form>
+        {% endif %}{% endif %}{% endif %}
+    </div></section>
+    {% elif not piano_selezionato %}
+    <section class="card mb-3"><div class="card-body">
+        <h2 class="h5">Edificio {{ edificio_selezionato.nome }}</h2>
+        {% if edificio_selezionato.richiede_verifica %}
+        <div class="alert alert-warning">
+            <p>Da verificare: le assegnazioni sono bloccate. Registra le indisponibilità dell'edificio, dei piani e delle stanze prima di confermare.</p>
+            <form method="post" action="/stanze/configurazione/verifica">
+                <input type="hidden" name="token" value="{{ token }}">
+                <input type="hidden" name="edificio_id" value="{{ edificio_selezionato.id }}">
+                <button type="submit" class="btn btn-warning btn-sm">Confermo la verifica delle disponibilità</button>
+            </form>
         </div>
-    </section>
+        {% endif %}
+        <details><summary>Modifica edificio</summary>{{ struttura("edificio", edificio_selezionato) }}</details>
+        <details><summary>Indisponibilità dell'edificio</summary>{{ intervallo("edificio", edificio_selezionato) }}</details>
+        <h3 class="h6 mt-3">Piani</h3>
+        <ul>{% for piano in edificio_selezionato.piani | sort(attribute="nome") %}
+            <li><a href="/stanze/configurazione?edificio_id={{ edificio_selezionato.id }}&amp;piano_id={{ piano.id }}">{{ piano.nome }}</a> · {{ piano.stanze | length }} stanze</li>
+        {% else %}<li>Nessun piano configurato.</li>{% endfor %}</ul>
+        <details><summary>Aggiungi piano</summary>{{ struttura("piano", padre=edificio_selezionato) }}</details>
+    </div></section>
     {% else %}
-    <p>Non sono ancora stati configurati edifici per questa edizione.</p>
-    {% endfor %}
+    <section class="card mb-3"><div class="card-body">
+        <h2 class="h5">Edificio {{ edificio_selezionato.nome }} / Piano {{ piano_selezionato.nome }}</h2>
+        <details><summary>Modifica piano</summary>{{ struttura("piano", piano_selezionato) }}</details>
+        <details><summary>Indisponibilità del piano</summary>{{ intervallo("piano", piano_selezionato) }}</details>
+        <h3 class="h6 mt-3">Stanze</h3>
+        <p>Apri una stanza per modificarne capienza, nome o disponibilità.</p>
+        <p class="scroll-hint">Scorri la tabella per vedere tutti i dettagli.</p>
+        <div class="table-responsive table-scroll" tabindex="0" role="region" aria-label="Configurazione delle stanze">
+        <table class="table align-middle"><thead><tr><th scope="col">Stanza</th><th scope="col">Capienza</th><th scope="col">Disponibilità</th></tr></thead><tbody>
+        {% for stanza in piano_selezionato.stanze | sort(attribute="nome") %}
+        <tr><th scope="row">
+            <details><summary>Stanza {{ stanza.nome }}</summary>
+                {{ struttura("stanza", stanza) }}
+                <details><summary>Indisponibilità della stanza</summary>{{ intervallo("stanza", stanza) }}</details>
+            </details>
+        </th><td>{{ stanza.capienza }} posti</td><td>
+            {% if edificio_selezionato.richiede_verifica %}Da verificare{% elif notte %}{{ "Disponibile" if disponibilita[stanza.id] else "Indisponibile" }} il {{ notte.strftime("%d/%m/%Y") }}{% else %}Notte non selezionata{% endif %}
+        </td></tr>
+        {% else %}<tr><td colspan="3">Nessuna stanza configurata.</td></tr>{% endfor %}
+        </tbody></table>
+        </div>
+        <details><summary>Aggiungi stanza</summary>{{ struttura("stanza", padre=piano_selezionato) }}</details>
+        <details class="mt-3" id="creazione-multipla">
+            <summary>Aggiungi più stanze</summary>
+            <div class="border rounded p-3 mt-2"
+                 id="gruppi-stanze"
+                 data-piano="{{ piano_selezionato.id }}"
+                 data-token="{{ token }}"
+                 data-esistenti="{{ piano_selezionato.stanze | map(attribute='nome') | list | tojson | forceescape }}">
+                <p>Indica quantità, posti e numero iniziale per ogni gruppo. Potrai correggere nomi e capienze nell'anteprima.</p>
+                <div id="elenco-gruppi"></div>
+                <div class="d-flex flex-wrap gap-2">
+                    <button class="btn btn-outline-primary btn-sm" type="button" id="aggiungi-gruppo">Aggiungi gruppo</button>
+                    <button class="btn btn-primary btn-sm" type="button" id="genera-anteprima">Prepara anteprima</button>
+                </div>
+                <p id="errore-gruppi" class="text-danger mt-2" role="alert"></p>
+                <section id="anteprima-stanze" hidden>
+                    <h4 class="h6">Anteprima modificabile</h4>
+                    <p id="totale-stanze"></p>
+                    <div class="table-responsive table-scroll" tabindex="0" role="region" aria-label="Anteprima delle stanze">
+                        <table class="table"><thead><tr><th scope="col">Nome</th><th scope="col">Capienza</th></tr></thead><tbody id="righe-anteprima"></tbody></table>
+                    </div>
+                    <p id="errore-anteprima" class="text-danger" role="alert"></p>
+                    <button type="button" class="btn btn-primary" id="salva-multiple">Conferma e crea stanze</button>
+                </section>
+                <template id="modello-gruppo">
+                    <fieldset class="border rounded p-2 mb-2 gruppo-creazione">
+                        <legend class="h6">Gruppo di stanze</legend>
+                        <label class="form-label">Quantità <input class="form-control quantita" type="number" min="1" step="1" value="1" required></label>
+                        <label class="form-label">Posti per stanza <input class="form-control capienza" type="number" min="1" step="1" value="2" required></label>
+                        <label class="form-label">Numero iniziale <input class="form-control inizio" type="number" min="1" step="1" value="1" required></label>
+                        <button type="button" class="btn btn-outline-danger btn-sm rimuovi-gruppo">Rimuovi gruppo</button>
+                    </fieldset>
+                </template>
+            </div>
+        </details>
+    </div></section>
+    {% endif %}
 </main>
+{% if piano_selezionato %}<script src="{{ url_for('static', path='/js/configurazione_stanze.js') }}?v=1"></script>{% endif %}
 </body>
 </html>
