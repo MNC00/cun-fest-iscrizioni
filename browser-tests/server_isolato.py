@@ -291,6 +291,8 @@ with database.SessionLocal() as db:
                 token_annullamento=altro_token,
             ),
         ])
+    if "--senza-edizione-attiva" in sys.argv:
+        edizione.stato = "chiusa"
     db.commit()
 
 

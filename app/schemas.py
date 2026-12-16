@@ -96,6 +96,71 @@ class RichiestaAssegnazioniStanze(BaseModel):
     conferma: Optional[str] = None
 
 
+class RichiestaIndisponibilitaMultiple(BaseModel):
+    piano_id: int = Field(gt=0)
+    stanze_ids: List[int] = Field(min_length=1)
+    azione: Literal["indisponibile", "rimuovi"]
+    ambito: Literal["intero", "intervallo"]
+    inizio: Optional[date] = None
+    fine: Optional[date] = None
+    token: str
+
+    @model_validator(mode="after")
+    def valida_selezione(self) -> "RichiestaIndisponibilitaMultiple":
+        if any(id_ <= 0 for id_ in self.stanze_ids) or len(set(self.stanze_ids)) != len(self.stanze_ids):
+            raise ValueError("Selezione stanze non valida.")
+        if self.ambito == "intervallo" and (
+            self.inizio is None or self.fine is None or self.fine < self.inizio
+        ):
+            raise ValueError("Indica prima e ultima notte in ordine valido.")
+        return self
+
+
+class RichiestaCopiaStruttureBozza(BaseModel):
+    origine_id: int = Field(gt=0)
+    edifici_ids: List[int] = Field(min_length=1)
+    token: str
+
+    @model_validator(mode="after")
+    def valida_selezione(self) -> "RichiestaCopiaStruttureBozza":
+        if any(id_ <= 0 for id_ in self.edifici_ids) or len(set(self.edifici_ids)) != len(self.edifici_ids):
+            raise ValueError("Selezione edifici non valida.")
+        return self
+
+
+class PeriodoBozzaRequest(BaseModel):
+    tipo_evento: str
+    data_inizio: Optional[date] = None
+    data_fine: Optional[date] = None
+
+
+class TariffaBozzaRequest(BaseModel):
+    tariffa_id: Optional[int] = Field(default=None, gt=0)
+    tipo_evento: str
+    fascia: str = ""
+    prezzo_notte: str = ""
+    prezzo_colazione: str = ""
+    prezzo_pranzo: str = ""
+    prezzo_cena: str = ""
+    tetto_spesa_fascia: str = ""
+    sconto_giovani_percentuale: str = ""
+    attivo: bool = True
+
+
+class RichiestaConfigurazioneBozza(BaseModel):
+    periodi: List[PeriodoBozzaRequest] = Field(default_factory=list)
+    tariffe: List[TariffaBozzaRequest] = Field(default_factory=list)
+    token: str
+
+    @model_validator(mode="after")
+    def valida_duplicati(self) -> "RichiestaConfigurazioneBozza":
+        eventi = [p.tipo_evento for p in self.periodi]
+        ids = [t.tariffa_id for t in self.tariffe if t.tariffa_id is not None]
+        if len(set(eventi)) != len(eventi) or len(set(ids)) != len(ids):
+            raise ValueError("Periodi o tariffe ripetuti nella richiesta.")
+        return self
+
+
 class NuovaStanzaMultipla(BaseModel):
     nome: str
     capienza: int = Field(gt=0, strict=True)

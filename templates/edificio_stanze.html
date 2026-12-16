@@ -14,7 +14,7 @@
     <p><a href="/stanze">Panoramica</a> / {{ edificio.edificio.nome }}</p>
     <p>Edizione {{ edizione.anno }}. <a href="/stanze/persone">Persone e nuclei da sistemare</a></p>
     {% if edificio.edificio.richiede_verifica %}<p class="alert alert-warning">Da verificare: le assegnazioni sono bloccate fino alla conferma di un amministratore.</p>{% endif %}
-    {% if is_admin_operatore(request) %}<p><a href="/stanze/configurazione?edificio_id={{ edificio.edificio.id }}">Configura questo edificio</a></p>{% endif %}
+    {% if is_admin_operatore(request) %}<p><a href="/stanze/configurazione?edificio_id={{ edificio.edificio.id }}">Configura questo edificio</a> · <a href="/stanze/disponibilita?edificio_id={{ edificio.edificio.id }}">Gestisci disponibilita di piu stanze</a></p>{% endif %}
     <section class="card"><div class="card-body">
         <h2 class="h4">Stanze per piano</h2>
         <p>Occupati / capienza per notte. Apri una stanza per vedere occupanti e criticità.</p>

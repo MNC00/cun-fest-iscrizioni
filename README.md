@@ -92,6 +92,45 @@ blocco «Da verificare»; non rimetterlo in esercizio con edifici non verificati
 senza una procedura che impedisca nuove assegnazioni. Non eliminare la colonna
 alla cieca: si perderebbe lo stato di verifica.
 
+### Stanze: indisponibilita multiple
+
+Per gestire le indisponibilita rapidamente, aprire **Gestisci disponibilita di
+piu stanze** dalla configurazione o dalla pagina dell'edificio. Scegliere il
+piano, selezionare le stanze e applicare il comando a **Intero evento** o a un
+intervallo con prima e ultima notte incluse. Rimuovere l'intero evento elimina
+tutti i blocchi propri delle stanze selezionate; rimuovere un intervallo non
+elimina il loro blocco generale. I blocchi di piano/edificio e la verifica
+richiesta restano attivi e sono indicati nella griglia. Le assegnazioni non
+vengono cancellate: quelle coinvolte sono indicate come da ricollocare.
+Le operazioni multiple richiedono JavaScript e privilegi amministrativi.
+
+### Bozze: edifici, date e tariffe
+
+In **Edizioni > Modifica bozza**, il riepilogo distingue gli edifici gia presenti
+dai candidati dell'edizione attiva. Le caselle partono vuote: **Copia edifici
+selezionati** copia solo nomi, piani, stanze, capienze e zone giovani. Non copia
+assegnazioni o indisponibilita e marca gli edifici **Da verificare**. La copia
+non salva date o tariffe e non ne perde gli input pendenti. Il riepilogo e
+visibile anche prima dell'attivazione, senza aggiungere nuovi prerequisiti.
+Dopo l'attivazione gli edifici copiati conservano gli ID e vanno verificati in
+**Strutture** prima di poter assegnare persone.
+
+Con JavaScript, **Salva date [evento]** e **Salva tariffa** salvano solo il
+rispettivo modulo, senza navigazione. **Salva tutto: date e tariffe** salva
+insieme tutti i moduli in una sola transazione: se un dato non e valido non
+salva nulla. Non copia edifici e non attiva la bozza. La nuova tariffa intatta
+e vuota e omessa; uno zero inserito esplicitamente e un valore da salvare.
+Dopo la creazione, gli invii successivi aggiornano la stessa tariffa.
+
+Gli esiti compaiono accanto ai comandi e le modifiche ancora pendenti sono
+indicate per sezione; abbandonando la pagina si riceve un avviso. Non viene
+salvato nulla automaticamente nel browser. In caso di timeout o risposta
+inattesa l'esito e **incerto**: annotare gli input e ricaricare per verificare
+prima di riprovare, senza reinvii automatici. Senza JavaScript restano i form
+singoli, ma il loro caricamento perde gli input non salvati delle altre
+sezioni: un messaggio esplicita il limite. Copia e Salva tutto non sono attivi.
+Non sono richiesti SQL o migrazioni per questi miglioramenti.
+
 ### Stanze: nomi e ordine dei piani
 
 I nomi numerici suggeriti in configurazione sono modificabili; hanno almeno

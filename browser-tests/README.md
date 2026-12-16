@@ -155,6 +155,44 @@ dell'edizione in entrambi gli ordini. Ogni scenario controlla che una
 transazione sia effettivamente in attesa di un blocco. I risultati non
 garantiscono il comportamento dell'installazione online.
 
+## Disponibilita multiple e bozze delle edizioni
+
+Backend, calcolo e attivazione, sul runner isolato:
+
+```powershell
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_gestione_stanze*.py'
+.\.venv\Scripts\python.exe -I -B .\tests\esegui_isolati.py 'test_edizioni_*.py'
+```
+
+Le prove concorrenti PostgreSQL restano saltate senza un database temporaneo
+dedicato; SQLite non verifica i blocchi concorrenti di PostgreSQL.
+
+Su una nuova istanza del server isolato, con le variabili locali indicate sopra:
+
+```powershell
+npm test --prefix .\browser-tests -- disponibilita_bozze configurazione_stanze --grep-invert 'senza fonte'
+```
+
+Copre griglia a 390px e tastiera, blocchi residui, copia esplicita di due edifici
+su tre inventati, input pendenti conservati, salvataggi atomici, nuova tariffa
+con zero senza duplicati, errori simulati di rete, invii sovrapposti, modifiche
+durante la richiesta e form senza JavaScript.
+Per `viste_stanze` usare un'altra istanza pulita: la configurazione aggiunge
+stanze che interferiscono con i selettori preesistenti di quelle prove.
+
+Per il caso senza fonte, avviare separatamente il server con
+`--senza-edizione-attiva`, aggiornare `CUN_TEST_URL` alla sua porta e usare:
+
+```powershell
+$env:CUN_TEST_SENZA_FONTE = 'confermato'
+npm test --prefix .\browser-tests -- disponibilita_bozze --grep 'senza fonte'
+Remove-Item Env:\CUN_TEST_SENZA_FONTE
+```
+
+Questa opzione cambia soltanto lo stato dell'edizione inventata in SQLite
+prima dell'avvio; non chiude edizioni reali. Le prove non verificano il sito
+online, Supabase, l'aspetto completo Bootstrap o l'effettiva consegna email.
+
 ## Prova di traffico locale
 
 Questa prova è separata dai test browser e non viene attivata da `npm test`.

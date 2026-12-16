@@ -31,6 +31,9 @@
                 {% endfor %}
             </ul>
             <p>Tariffe configurate: {{ tariffe_count }}. Le tariffe sono facoltative per l'attivazione.</p>
+            {% include "_strutture_bozza.html" %}
+            <p>Gli edifici non sono obbligatori per l'attivazione. Quelli da verificare
+                non consentiranno assegnazioni finche non saranno confermati nella configurazione strutture.</p>
             {% if not periodo_valido %}
             <div class="alert alert-warning">Configura almeno un evento con periodo valido prima di attivare.</div>
             {% else %}

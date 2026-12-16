@@ -42,15 +42,28 @@
         </div>
     </div>
     {% if bozza %}
+    <div id="editor-bozza" data-endpoint="/edizioni/{{ bozza.id }}" data-token="{{ token_edizioni }}">
     <div class="alert alert-info">
         <a href="/edizioni/{{ bozza.id }}/attivazione">Controlla il riepilogo per l'attivazione</a>
+    </div>
+    <div class="card shadow-sm mb-3"><div class="card-body">
+        <h2 class="h5">Bozza {{ bozza.anno }}: edifici</h2>
+        <div id="riepilogo-strutture">{% with mostra_candidati=true %}{% include "_strutture_bozza.html" %}{% endwith %}</div>
+        <p id="esito-copia" role="alert"></p>
+    </div></div>
+    <div class="mb-3">
+        <button id="salva-tutto-bozza" class="btn btn-primary" type="button" hidden>Salva tutto: date e tariffe</button>
+        <p id="stato-bozza" role="status"></p>
+        <p id="esito-globale" role="alert"></p>
+        <noscript>JavaScript non attivo: i salvataggi singoli ricaricano la pagina e perdono gli input non salvati delle altre sezioni.
+            La copia degli edifici e Salva tutto non sono disponibili.</noscript>
     </div>
     <div class="card shadow-sm mb-3">
         <div class="card-body">
             <h2 class="h5">Bozza {{ bozza.anno }}: date</h2>
             {% for tipo, etichetta in TIPI_EVENTO_LABELS.items() %}
             {% set periodo = periodi.get(tipo) %}
-            <form method="post" action="/edizioni/{{ bozza.id }}/periodi/{{ tipo }}" class="row g-2 align-items-end mb-3">
+            <form method="post" data-periodo="{{ tipo }}" action="/edizioni/{{ bozza.id }}/periodi/{{ tipo }}" class="row g-2 align-items-end mb-3">
                 <input type="hidden" name="token" value="{{ token_edizioni }}">
                 <div class="col-md-3"><strong>{{ etichetta }}</strong></div>
                 <div class="col-md-3">
@@ -63,16 +76,19 @@
                     <input id="fine-{{ tipo }}" class="form-control" type="date" name="data_fine"
                            value="{{ periodo.data_fine.isoformat() if periodo and periodo.data_fine else '' }}">
                 </div>
-                <div class="col-md-3"><button type="submit" class="btn btn-primary">Salva date</button></div>
+                <div class="col-md-3"><button type="submit" class="btn btn-primary">Salva date {{ etichetta }}</button></div>
+                <p class="esito-sezione" role="status"></p>
+                <p class="stato-sezione" role="status"></p>
             </form>
             {% endfor %}
         </div>
     </div>
     {% macro tariffa_form(tariffa) %}
     {% set suffisso = tariffa.id if tariffa else 'nuova' %}
-    <form method="post" action="/edizioni/{{ bozza.id }}/tariffe" class="row g-2 align-items-end mb-4">
+    <form method="post" data-tariffa action="/edizioni/{{ bozza.id }}/tariffe" class="row g-2 align-items-end mb-4">
+        <h3 class="h6 titolo-tariffa">{{ 'Tariffa #' ~ tariffa.id if tariffa else 'Aggiungi tariffa' }}</h3>
         <input type="hidden" name="token" value="{{ token_edizioni }}">
-        {% if tariffa %}<input type="hidden" name="tariffa_id" value="{{ tariffa.id }}">{% endif %}
+        <input type="hidden" name="tariffa_id" value="{{ tariffa.id if tariffa else '' }}">
         <div class="col-md-3">
             <label class="form-label" for="evento-{{ suffisso }}">Evento</label>
             <select class="form-select" name="tipo_evento" id="evento-{{ suffisso }}" required>
@@ -102,6 +118,8 @@
             <label class="form-check-label" for="attivo-{{ suffisso }}">Attiva</label>
         </div>
         <div class="col-auto"><button type="submit" class="btn btn-primary">Salva tariffa</button></div>
+        <p class="esito-sezione" role="status"></p>
+        <p class="stato-sezione" role="status"></p>
     </form>
     {% endmacro %}
     <div class="card shadow-sm">
@@ -110,13 +128,15 @@
             {% for tariffa in tariffe %}
             {{ tariffa_form(tariffa) }}
             {% else %}
-            <p>Nessuna tariffa configurata.</p>
+            <p id="nessuna-tariffa">Nessuna tariffa configurata.</p>
             {% endfor %}
-            <h3 class="h6">Aggiungi tariffa</h3>
             {{ tariffa_form(none) }}
+            <template id="modello-tariffa">{{ tariffa_form(none) }}</template>
         </div>
+    </div>
     </div>
     {% endif %}
 </main>
+{% if bozza %}<script src="{{ url_for('static', path='/js/edizioni_bozza.js') }}?v=1"></script>{% endif %}
 </body>
 </html>

@@ -3,12 +3,23 @@ from datetime import date
 from unittest.mock import patch
 
 from fastapi import HTTPException, Request
+from pydantic import ValidationError
 from sqlalchemy import create_engine, event
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app import calcolo, main
 from app.auth import SESSION_COOKIE_NAME, crea_token_edizioni, create_session_token
-from app.models import Edizione, Famiglia, LogEvento, Operatore, OperazioneEdizione, PeriodoEvento, RicevutaPagamento, Tariffa
+from app.models import (
+    AssegnazioneStanza, EdificioStanze, Edizione, Famiglia, IndisponibilitaStanze,
+    LogEvento, Operatore, OperazioneEdizione, Partecipante, PeriodoEvento,
+    PianoStanze, RicevutaPagamento, Stanza, Tariffa,
+)
+from app.gestione_stanze import stanza_disponibile
+from app.schemas import (
+    PeriodoBozzaRequest, RichiestaConfigurazioneBozza, RichiestaCopiaStruttureBozza,
+    TariffaBozzaRequest,
+)
 from app.operazioni_edizione import EdizioneNonAttivaError, registra_operazione
 
 
@@ -36,7 +47,8 @@ class BozzaEdizioniTests(unittest.TestCase):
         def abilita_vincoli(connessione, _):
             connessione.execute("PRAGMA foreign_keys=ON")
 
-        for modello in (Edizione, Famiglia, Operatore, OperazioneEdizione, PeriodoEvento, RicevutaPagamento, Tariffa):
+        for modello in (Edizione, Famiglia, Operatore, OperazioneEdizione, PeriodoEvento, RicevutaPagamento, Tariffa,
+                        EdificioStanze, PianoStanze, Stanza, IndisponibilitaStanze, Partecipante, AssegnazioneStanza):
             modello.__table__.create(self.engine)
         self.addCleanup(self.engine.dispose)
         with Session(self.engine) as db:
@@ -53,6 +65,156 @@ class BozzaEdizioniTests(unittest.TestCase):
             db.commit()
         self.request = richiesta()
         self.token = crea_token_edizioni("admin-fittizio")
+
+    def test_copia_selettiva_solo_struttura_e_attivazione_conserva_id(self):
+        with Session(self.engine) as db:
+            attiva = db.query(Edizione).filter_by(stato="attiva").one()
+            bozza = Edizione(anno=2027, stato="bozza")
+            edifici = [EdificioStanze(edizione=attiva, nome=n, indisponibile=True, zona_giovani=True)
+                       for n in ("Alfa inventato", "Beta inventato", "Gamma inventato")]
+            stanze = [Stanza(piano=PianoStanze(edificio=e, nome="Piano unico", indisponibile=True, zona_giovani=True),
+                             nome="01", capienza=3, indisponibile=True, zona_giovani=True) for e in edifici]
+            persona = Partecipante(famiglia=Famiglia(edizione=attiva, referente_nome="Nome inventato",
+                referente_cognome="Cognome inventato", email="esempio@example.org"),
+                nome="Nome inventato", cognome="Cognome inventato")
+            db.add_all([bozza, *stanze, AssegnazioneStanza(stanza=stanze[0], partecipante=persona, notte=date(2026, 8, 1)),
+                        IndisponibilitaStanze(stanza=stanze[0], notte=date(2026, 8, 2))])
+            db.commit()
+            dati = RichiestaCopiaStruttureBozza(origine_id=attiva.id, edifici_ids=[edifici[0].id, edifici[2].id], token=self.token)
+            self.assertEqual(main.edizioni_copia_strutture(bozza.id, dati, self.request, db)["copiati"], 2)
+            copie = db.query(EdificioStanze).filter_by(edizione_id=bozza.id).order_by(EdificioStanze.nome).all()
+            self.assertEqual([e.nome for e in copie], ["Alfa inventato", "Gamma inventato"])
+            ids = [(e.id, e.piani[0].id, e.piani[0].stanze[0].id) for e in copie]
+            for e in copie:
+                p, s = e.piani[0], e.piani[0].stanze[0]
+                self.assertTrue(e.richiede_verifica)
+                self.assertTrue(e.zona_giovani and p.zona_giovani and s.zona_giovani)
+                self.assertFalse(e.indisponibile or p.indisponibile or s.indisponibile)
+                self.assertEqual(s.capienza, 3)
+                self.assertFalse(stanza_disponibile(s, []))
+            self.assertEqual(db.query(AssegnazioneStanza).count(), 1)
+            self.assertEqual(db.query(IndisponibilitaStanze).count(), 1)
+            for lettura in (main.edizioni_pagina(self.request, bozza.id, db),
+                            main.edizioni_conferma_attivazione(bozza.id, self.request, db)):
+                self.assertIn("Da verificare per la nuova edizione", lettura.body.decode())
+                self.assertIn("3 posti", lettura.body.decode())
+            with self.assertRaises(HTTPException):
+                main.edizioni_copia_strutture(bozza.id, dati, self.request, db)
+            db.add(PeriodoEvento(edizione=bozza, tipo_evento="pranzo_cun", data_inizio=date(2027, 8, 1)))
+            db.commit()
+            main.edizioni_attiva(bozza.id, self.request, self.token, "confermo", db)
+            self.assertEqual(ids, [(e.id, e.piani[0].id, e.piani[0].stanze[0].id) for e in copie])
+            self.assertFalse(stanza_disponibile(copie[0].piani[0].stanze[0], []))
+            copie[0].richiede_verifica = False
+            db.commit()
+            self.assertTrue(stanza_disponibile(copie[0].piani[0].stanze[0], []))
+
+    def test_copia_rifiuta_permessi_stati_selezioni_e_rollback(self):
+        with Session(self.engine) as db:
+            attiva = db.query(Edizione).filter_by(stato="attiva").one()
+            bozza = Edizione(anno=2027, stato="bozza")
+            origine = EdificioStanze(edizione=attiva, nome="Inventato")
+            estraneo = EdificioStanze(edizione=bozza, nome="Solo bozza")
+            db.add_all([origine, estraneo])
+            db.commit()
+            def payload(ids=None, token=None):
+                return RichiestaCopiaStruttureBozza(origine_id=attiva.id,
+                    edifici_ids=[origine.id] if ids is None else ids, token=token or self.token)
+            for ids in ([], [origine.id, origine.id]):
+                with self.assertRaises(ValidationError):
+                    payload(ids)
+            for dati, req, destinazione in (
+                (payload(), richiesta("operatore-fittizio"), bozza.id),
+                (payload(token="falso"), self.request, bozza.id),
+                (payload([origine.id, estraneo.id]), self.request, bozza.id),
+                (payload(), self.request, attiva.id),
+            ):
+                with self.assertRaises(HTTPException):
+                    main.edizioni_copia_strutture(destinazione, dati, req, db)
+            def interrompi():
+                db.flush()
+                raise IntegrityError("errore inventato", {}, Exception("prova"))
+            with patch.object(db, "commit", side_effect=interrompi), self.assertRaises(HTTPException):
+                main.edizioni_copia_strutture(bozza.id, payload(), self.request, db)
+            self.assertEqual(db.query(EdificioStanze).filter_by(edizione_id=bozza.id).count(), 1)
+            attiva.stato = "chiusa"
+            db.commit()
+            with self.assertRaises(HTTPException):
+                main.edizioni_copia_strutture(bozza.id, payload(), self.request, db)
+            attiva.stato = "attiva"
+            db.commit()
+            bozza_id = bozza.id
+            db.query(Edizione).filter_by(id=bozza_id).update({"stato": "chiusa"}, synchronize_session=False)
+            with self.assertRaises(HTTPException):
+                main.edizioni_copia_strutture(bozza_id, payload(), self.request, db)
+
+    def test_salva_tutto_valida_prima_di_mutare_e_unico_commit(self):
+        with Session(self.engine) as db:
+            bozza = Edizione(anno=2027, stato="bozza")
+            db.add(bozza)
+            db.commit()
+            periodo = PeriodoBozzaRequest(tipo_evento="cun_fest", data_inizio=date(2027, 8, 1), data_fine=date(2027, 8, 5))
+            tariffa = TariffaBozzaRequest(tipo_evento="cun_fest", prezzo_notte="0", prezzo_cena="2,50")
+            dati = RichiestaConfigurazioneBozza(token=self.token, periodi=[periodo], tariffe=[tariffa])
+            for errata in (
+                tariffa.model_copy(update={"prezzo_notte": "nan"}),
+                tariffa.model_copy(update={"prezzo_notte": "infinito"}),
+                tariffa.model_copy(update={"fascia": "non valida"}),
+            ):
+                with self.assertRaises(HTTPException):
+                    main.edizioni_salva_configurazione(bozza.id,
+                        dati.model_copy(update={"tariffe": [errata]}), self.request, db)
+                self.assertEqual(db.query(PeriodoEvento).filter_by(edizione_id=bozza.id).count(), 0)
+                self.assertEqual(db.query(Tariffa).filter_by(edizione_id=bozza.id).count(), 0)
+            with patch.object(db, "commit", wraps=db.commit) as commit:
+                risposta = main.edizioni_salva_configurazione(bozza.id, dati, self.request, db)
+                self.assertEqual(commit.call_count, 1)
+            id_tariffa = risposta["tariffe_ids"][0]
+            self.assertEqual(db.get(Tariffa, id_tariffa).prezzo_notte, 0)
+            self.assertEqual(float(db.get(Tariffa, id_tariffa).prezzo_cena), 2.5)
+            main.edizioni_salva_configurazione(bozza.id, dati.model_copy(update={"tariffe": [
+                tariffa.model_copy(update={"tariffa_id": id_tariffa, "prezzo_notte": "-1"})
+            ]}), self.request, db)
+            self.assertEqual(db.query(Tariffa).filter_by(edizione_id=bozza.id).count(), 1)
+            self.assertEqual(db.get(Tariffa, id_tariffa).prezzo_notte, -1)
+            def interrompi():
+                db.flush()
+                raise IntegrityError("errore inventato", {}, Exception("prova"))
+            with patch.object(db, "commit", side_effect=interrompi), self.assertRaises(HTTPException):
+                main.edizioni_salva_configurazione(bozza.id, dati.model_copy(update={
+                    "periodi": [periodo.model_copy(update={"data_fine": date(2027, 8, 7)})],
+                    "tariffe": [tariffa],
+                }), self.request, db)
+            self.assertEqual(db.query(PeriodoEvento).filter_by(edizione_id=bozza.id).one().data_fine, date(2027, 8, 5))
+            self.assertEqual(db.query(Tariffa).filter_by(edizione_id=bozza.id).count(), 1)
+
+    def test_salva_tutto_rifiuta_id_date_stati_e_permessi(self):
+        with Session(self.engine) as db:
+            attiva = db.query(Edizione).filter_by(stato="attiva").one()
+            id_estraneo = db.query(Tariffa).filter_by(edizione_id=attiva.id).one().id
+            bozza = Edizione(anno=2027, stato="bozza")
+            db.add(bozza)
+            db.commit()
+            tariffa = TariffaBozzaRequest(tipo_evento="cun_fest", tariffa_id=id_estraneo)
+            periodo = PeriodoBozzaRequest(tipo_evento="cun_fest", data_inizio=date(2027, 8, 2), data_fine=date(2027, 8, 1))
+            for arg in ({"periodi": [periodo, periodo]}, {"tariffe": [tariffa, tariffa]}):
+                with self.assertRaises(ValidationError):
+                    RichiestaConfigurazioneBozza(token=self.token, **arg)
+            for arg in ({"periodi": [periodo]}, {"tariffe": [tariffa]},
+                        {"periodi": [PeriodoBozzaRequest(tipo_evento="inesistente")]}):
+                with self.assertRaises(HTTPException):
+                    main.edizioni_salva_configurazione(bozza.id,
+                        RichiestaConfigurazioneBozza(token=self.token, **arg), self.request, db)
+            for destinazione, req, token in (
+                (bozza.id, richiesta("operatore-fittizio"), self.token),
+                (bozza.id, self.request, "falso"), (attiva.id, self.request, self.token),
+            ):
+                with self.assertRaises(HTTPException):
+                    main.edizioni_salva_configurazione(destinazione,
+                        RichiestaConfigurazioneBozza(token=token), req, db)
+            db.query(Edizione).filter_by(id=bozza.id).update({"stato": "chiusa"}, synchronize_session=False)
+            with self.assertRaises(HTTPException):
+                main.edizioni_salva_configurazione(bozza.id, RichiestaConfigurazioneBozza(token=self.token), self.request, db)
 
     def salva_tariffa(self, db, edizione_id, prezzo, tariffa_id=None):
         return main.edizioni_salva_tariffa(

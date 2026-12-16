@@ -68,6 +68,7 @@
         {% if piano_selezionato %}/ {{ piano_selezionato.nome }}{% endif %}
     </p>
     <p>Configurazione dell'edizione {{ edizione.anno }}. Verifica le disponibilità con il custode per ogni edizione.</p>
+    <p><a class="btn btn-outline-primary" href="/stanze/disponibilita{% if edificio_selezionato %}?edificio_id={{ edificio_selezionato.id }}{% if piano_selezionato %}&amp;piano_id={{ piano_selezionato.id }}{% endif %}{% endif %}">Gestisci disponibilita di piu stanze</a></p>
     {% if request.query_params.get('ok') == '1' %}
     <div class="alert alert-success" role="status">Configurazione salvata.</div>
     {% endif %}

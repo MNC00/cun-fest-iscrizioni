@@ -1,0 +1,23 @@
+<h3 class="h6">Edifici gia nella bozza</h3>
+<ul id="strutture-presenti">
+    {% for e in strutture_bozza %}
+    <li>{{ e.nome }}: {{ e.piani }} piani, {{ e.stanze }} stanze, {{ e.posti }} posti
+        · {{ 'Da verificare per la nuova edizione' if e.verifica else 'Verificato' }}</li>
+    {% else %}<li>Nessun edificio nella bozza.</li>{% endfor %}
+</ul>
+{% if mostra_candidati %}
+<h3 class="h6">Candidati dall'edizione attiva{% if origine_strutture %} {{ origine_strutture.anno }}{% endif %}</h3>
+<p>Seleziona esplicitamente gli edifici da copiare. Sono copiate struttura, capienze e zone giovani,
+    non assegnazioni o indisponibilita. Gli edifici copiati saranno da verificare.</p>
+{% if strutture_candidate %}
+<form id="copia-strutture-bozza" data-origine="{{ origine_strutture.id }}">
+    {% set nomi_presenti = strutture_bozza | map(attribute='nome') | list %}
+    {% for e in strutture_candidate %}
+    <div><label><input type="checkbox" name="edificio" value="{{ e.id }}" {% if e.nome in nomi_presenti %}disabled{% endif %}>
+        {{ e.nome }}: {{ e.piani }} piani, {{ e.stanze }} stanze, {{ e.posti }} posti
+        {% if e.nome in nomi_presenti %} · Gia presente{% endif %}</label></div>
+    {% endfor %}
+    <button type="submit" class="btn btn-outline-primary mt-2" disabled>Copia edifici selezionati</button>
+</form>
+{% else %}<p>Nessun edificio candidato disponibile nell'edizione attiva.</p>{% endif %}
+{% endif %}

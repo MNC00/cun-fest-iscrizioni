@@ -16,7 +16,7 @@ from app.models import (
     AssegnazioneStanza, EdificioStanze, Edizione, Famiglia, IndisponibilitaStanze,
     Operatore, Partecipante, PeriodoEvento, PianoStanze, Stanza,
 )
-from app.schemas import RichiestaStanzeMultiple
+from app.schemas import RichiestaIndisponibilitaMultiple, RichiestaStanzeMultiple
 
 
 class ConfigurazioneStanzeTests(unittest.TestCase):
@@ -290,6 +290,77 @@ class ConfigurazioneStanzeTests(unittest.TestCase):
         ))
         self.piano.indisponibile = True
         self.assertFalse(main._stanza_disponibile(self.stanza, []))
+
+    def test_indisponibilita_multiple_atomiche_e_blocchi_residui(self):
+        seconda = Stanza(piano=self.piano, nome="102", capienza=3)
+        self.db.add(seconda)
+        self.db.commit()
+        def richiesta(**kwargs):
+            valori = dict(piano_id=self.piano.id, stanze_ids=[self.stanza.id, seconda.id],
+                          ambito="intervallo", inizio=date(2030, 8, 2), fine=date(2030, 8, 3),
+                          azione="indisponibile", token=crea_token_edizioni("admin-fittizio"))
+            valori.update(kwargs)
+            return RichiestaIndisponibilitaMultiple(**valori)
+        for ids in ([], [self.stanza.id, self.stanza.id]):
+            with self.assertRaises(ValidationError):
+                richiesta(stanze_ids=ids)
+        with self.assertRaises(HTTPException):
+            main.salva_indisponibilita_multiple(richiesta(stanze_ids=[self.stanza.id, 9999]), self.richiesta(), self.db)
+        with self.assertRaises(HTTPException):
+            main.salva_indisponibilita_multiple(richiesta(inizio=date(2030, 7, 31)), self.richiesta(), self.db)
+        self.assertEqual(self.db.query(IndisponibilitaStanze).count(), 0)
+        def interrompi():
+            self.db.flush()
+            raise IntegrityError("errore inventato", {}, Exception("prova"))
+        with patch.object(self.db, "commit", side_effect=interrompi):
+            with self.assertRaises(HTTPException):
+                main.salva_indisponibilita_multiple(richiesta(), self.richiesta(), self.db)
+        self.assertEqual(self.db.query(IndisponibilitaStanze).count(), 0)
+        for _ in range(2):
+            main.salva_indisponibilita_multiple(richiesta(), self.richiesta(), self.db)
+        self.assertEqual(self.db.query(IndisponibilitaStanze).count(), 4)
+        self.indisponibilita(tipo="piano", oggetto_id=self.piano.id, fine=date(2030, 8, 2))
+        main.salva_indisponibilita_multiple(richiesta(ambito="intero"), self.richiesta(), self.db)
+        main.salva_indisponibilita_multiple(richiesta(azione="rimuovi"), self.richiesta(), self.db)
+        self.assertTrue(self.stanza.indisponibile)
+        main.salva_indisponibilita_multiple(richiesta(ambito="intero", azione="rimuovi"), self.richiesta(), self.db)
+        self.assertFalse(self.stanza.indisponibile)
+        self.assertEqual(self.db.query(IndisponibilitaStanze).count(), 1)
+        for override in ({"token": "invalido"},):
+            with self.assertRaises(HTTPException):
+                main.salva_indisponibilita_multiple(richiesta(**override), self.richiesta(), self.db)
+        with self.assertRaises(HTTPException):
+            main.salva_indisponibilita_multiple(richiesta(), self.richiesta("operatore-fittizio"), self.db)
+        self.db.query(PeriodoEvento).delete()
+        self.db.commit()
+        main.salva_indisponibilita_multiple(richiesta(ambito="intero"), self.richiesta(), self.db)
+        with self.assertRaises(HTTPException):
+            main.salva_indisponibilita_multiple(richiesta(), self.richiesta(), self.db)
+        self.attiva.stato = "chiusa"
+        self.db.commit()
+        with self.assertRaises(HTTPException):
+            main.salva_indisponibilita_multiple(richiesta(ambito="intero"), self.richiesta(), self.db)
+
+    def test_griglia_indisponibilita_conserva_assegnazioni_e_contesto(self):
+        famiglia = Famiglia(edizione=self.attiva, referente_nome="Prova", referente_cognome="Inventata", email="test@example.org")
+        persona = Partecipante(famiglia=famiglia, nome="Prova", cognome="Inventata")
+        self.db.add(AssegnazioneStanza(stanza=self.stanza, partecipante=persona, notte=date(2030, 8, 2)))
+        self.db.commit()
+        dati = RichiestaIndisponibilitaMultiple(
+            piano_id=self.piano.id, stanze_ids=[self.stanza.id], ambito="intervallo",
+            inizio=date(2030, 8, 2), fine=date(2030, 8, 2), azione="indisponibile",
+            token=crea_token_edizioni("admin-fittizio"),
+        )
+        main.salva_indisponibilita_multiple(dati, self.richiesta(), self.db)
+        risposta = main.disponibilita_stanze(self.richiesta(), self.edificio.id, self.piano.id, self.db)
+        celle = risposta.context["righe"][0]["celle"]
+        seconda = next(c for c in celle if c["notte"] == date(2030, 8, 2))
+        self.assertEqual((seconda["occupati"], seconda["cause"]), (1, ["Stanza indisponibile"]))
+        self.assertEqual(celle[0]["occupati"], 0)
+        self.assertIn("Da ricollocare", risposta.body.decode())
+        self.assertEqual(self.db.query(AssegnazioneStanza).count(), 1)
+        with self.assertRaises(HTTPException):
+            main.disponibilita_stanze(self.richiesta(), self.edificio_chiuso.id, None, self.db)
 
     def test_intervalli_rifiutano_date_ruoli_e_strutture_non_valide(self):
         for parametri, status in (

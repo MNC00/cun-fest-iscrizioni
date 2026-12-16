@@ -101,7 +101,11 @@ from app.ricerca_partecipanti import (
     conta_risultati,
     ricerca_partecipanti,
 )
-from app.schemas import IscrizioneFamigliaRequest, RichiestaAssegnazioniStanze, RichiestaStanzeMultiple
+from app.schemas import (
+    IscrizioneFamigliaRequest, PeriodoBozzaRequest, RichiestaAssegnazioniStanze,
+    RichiestaConfigurazioneBozza, RichiestaCopiaStruttureBozza,
+    RichiestaIndisponibilitaMultiple, RichiestaStanzeMultiple, TariffaBozzaRequest,
+)
 from app.storage_service import StorageServiceError, carica_file, elimina_file, scarica_file
 
 load_dotenv()
@@ -2146,6 +2150,29 @@ def _anteprima_copia_edifici(db: Session, destinazione_id: int, origine_id: int)
     }
 
 
+def _edifici_edizione(db: Session, edizione_id: int) -> list[EdificioStanze]:
+    return (
+        db.query(EdificioStanze)
+        .options(joinedload(EdificioStanze.piani).joinedload(PianoStanze.stanze))
+        .filter_by(edizione_id=edizione_id).order_by(EdificioStanze.nome, EdificioStanze.id).all()
+    )
+
+
+def _copia_strutture(db: Session, edifici: list[EdificioStanze], destinazione_id: int):
+    for edificio in edifici:
+        nuovo = EdificioStanze(
+            edizione_id=destinazione_id, nome=edificio.nome,
+            zona_giovani=edificio.zona_giovani, richiede_verifica=True,
+        )
+        db.add(nuovo)
+        for piano in edificio.piani:
+            nuovo_piano = PianoStanze(edificio=nuovo, nome=piano.nome, zona_giovani=piano.zona_giovani)
+            db.add(nuovo_piano)
+            for stanza in piano.stanze:
+                db.add(Stanza(piano=nuovo_piano, nome=stanza.nome,
+                              capienza=stanza.capienza, zona_giovani=stanza.zona_giovani))
+
+
 @app.post("/stanze/configurazione/copia")
 def copia_edifici_stanze(
     request: Request, origine_id: int = Form(...), token: str = Form(...),
@@ -2167,20 +2194,7 @@ def copia_edifici_stanze(
     if not da_copiare or len(edifici_ids) != len(da_copiare) or set(edifici_ids) != {e.id for e in da_copiare}:
         raise HTTPException(status_code=409, detail="La struttura è cambiata: ricarica l'anteprima prima di copiare.")
     try:
-        for edificio in da_copiare:
-            nuovo = EdificioStanze(
-                edizione_id=edizione.id, nome=edificio.nome,
-                zona_giovani=edificio.zona_giovani, richiede_verifica=True,
-            )
-            db.add(nuovo)
-            for piano in edificio.piani:
-                nuovo_piano = PianoStanze(edificio=nuovo, nome=piano.nome, zona_giovani=piano.zona_giovani)
-                db.add(nuovo_piano)
-                for stanza in piano.stanze:
-                    db.add(Stanza(
-                        piano=nuovo_piano, nome=stanza.nome,
-                        capienza=stanza.capienza, zona_giovani=stanza.zona_giovani,
-                    ))
+        _copia_strutture(db, da_copiare, edizione.id)
         db.commit()
     except IntegrityError as exc:
         db.rollback()
@@ -2342,14 +2356,30 @@ def salva_indisponibilita_stanze(
     oggetto = query.filter(modello.id == oggetto_id).one_or_none()
     if not oggetto:
         raise HTTPException(status_code=404, detail="Struttura non trovata nell'edizione attiva.")
-    periodi = db.query(PeriodoEvento).filter(PeriodoEvento.edizione_id == edizione.id).all()
-    date_inizio = [periodo.data_inizio for periodo in periodi if periodo.data_inizio]
-    date_fine = [periodo.data_fine for periodo in periodi if periodo.data_fine]
-    if not date_inizio or not date_fine:
+    _valida_intervallo_indisponibilita(db, edizione.id, inizio, fine)
+    _modifica_intervallo_indisponibilita(db, tipo, oggetto_id, inizio, fine, azione)
+    db.commit()
+    return RedirectResponse(url=_url_configurazione_stanze(tipo, oggetto, inizio), status_code=303)
+
+
+def _limiti_indisponibilita(db: Session, edizione_id: int):
+    periodi = db.query(PeriodoEvento).filter_by(edizione_id=edizione_id).all()
+    inizi = [p.data_inizio for p in periodi if p.data_inizio]
+    fini = [p.data_fine for p in periodi if p.data_fine]
+    return (min(inizi) if inizi else None, max(fini) if fini else None)
+
+
+def _valida_intervallo_indisponibilita(db: Session, edizione_id: int, inizio: date, fine: date):
+    primo, ultimo = _limiti_indisponibilita(db, edizione_id)
+    if primo is None or ultimo is None:
         raise HTTPException(status_code=409, detail="Configura prima i periodi dell'edizione.")
-    if inizio < min(date_inizio) or fine > max(date_fine):
+    if fine < inizio or inizio < primo or fine > ultimo:
         raise HTTPException(status_code=422, detail="L'intervallo deve rientrare nei periodi dell'edizione.")
 
+
+def _modifica_intervallo_indisponibilita(
+    db: Session, tipo: str, oggetto_id: int, inizio: date, fine: date, azione: str,
+):
     campo = getattr(IndisponibilitaStanze, f"{tipo}_id")
     esistenti = (
         db.query(IndisponibilitaStanze)
@@ -2368,8 +2398,103 @@ def salva_indisponibilita_stanze(
             if notte == fine:
                 break
             notte += timedelta(days=1)
-    db.commit()
-    return RedirectResponse(url=_url_configurazione_stanze(tipo, oggetto, inizio), status_code=303)
+
+
+@app.post("/stanze/indisponibilita/multiple")
+def salva_indisponibilita_multiple(
+    dati: RichiestaIndisponibilitaMultiple, request: Request, db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(dati.token, username)
+    edizione = _edizione_stanze_scrittura(db)
+    stanze = (
+        db.query(Stanza).join(Stanza.piano).join(PianoStanze.edificio)
+        .filter(EdificioStanze.edizione_id == edizione.id, PianoStanze.id == dati.piano_id,
+                Stanza.id.in_(dati.stanze_ids)).all()
+    )
+    if len(stanze) != len(dati.stanze_ids):
+        raise HTTPException(status_code=404, detail="Stanze non trovate nel piano dell'edizione attiva.")
+    if dati.ambito == "intervallo":
+        if dati.inizio is None or dati.fine is None:
+            raise HTTPException(status_code=422, detail="Indica prima e ultima notte.")
+        _valida_intervallo_indisponibilita(db, edizione.id, dati.inizio, dati.fine)
+    try:
+        for stanza in stanze:
+            if dati.ambito == "intero":
+                stanza.indisponibile = dati.azione == "indisponibile"
+                if dati.azione == "rimuovi":
+                    for blocco in db.query(IndisponibilitaStanze).filter_by(stanza_id=stanza.id):
+                        db.delete(blocco)
+            else:
+                _modifica_intervallo_indisponibilita(
+                    db, "stanza", stanza.id, dati.inizio, dati.fine, dati.azione,
+                )
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Disponibilita cambiata: ricarica e verifica le stanze.") from exc
+    return {"stanze_aggiornate": len(stanze)}
+
+
+@app.get("/stanze/disponibilita")
+def disponibilita_stanze(
+    request: Request, edificio_id: int | None = None, piano_id: int | None = None,
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    edizione = db.query(Edizione).filter_by(stato="attiva").one_or_none()
+    if edizione is None:
+        raise HTTPException(status_code=409, detail="Nessuna edizione attiva.")
+    edifici = _edifici_edizione(db, edizione.id)
+    edificio = next((e for e in edifici if e.id == edificio_id), None) if edificio_id else next(iter(edifici), None)
+    if edificio_id is not None and edificio is None:
+        raise HTTPException(status_code=404, detail="Edificio non trovato.")
+    piani = sorted(edificio.piani, key=lambda p: (*chiave_piano(edificio.nome, p.nome), p.id)) if edificio else []
+    piano = next((p for p in piani if p.id == piano_id), None) if piano_id else next(iter(piani), None)
+    if piano_id is not None and piano is None:
+        raise HTTPException(status_code=404, detail="Piano non trovato nell'edificio.")
+    inizio, fine = _limiti_indisponibilita(db, edizione.id)
+    notti = []
+    if inizio and fine and fine >= inizio:
+        notti = _notti_ordinarie(inizio, fine) + [fine]
+    stanze = sorted(piano.stanze, key=lambda s: (s.nome.casefold(), s.id)) if piano else []
+    stanze_ids = [s.id for s in stanze]
+    blocchi = db.query(IndisponibilitaStanze).filter(or_(
+        IndisponibilitaStanze.stanza_id.in_(stanze_ids),
+        IndisponibilitaStanze.piano_id == (piano.id if piano else None),
+        IndisponibilitaStanze.edificio_id == (edificio.id if edificio else None),
+    )).all() if piano else []
+    occupazioni = {
+        (id_, notte): numero for id_, notte, numero in
+        db.query(AssegnazioneStanza.stanza_id, AssegnazioneStanza.notte, func.count(AssegnazioneStanza.id))
+        .filter(AssegnazioneStanza.stanza_id.in_(stanze_ids))
+        .group_by(AssegnazioneStanza.stanza_id, AssegnazioneStanza.notte)
+    }
+    righe = []
+    for stanza in stanze:
+        celle = []
+        for notte in notti:
+            cause = []
+            if edificio.richiede_verifica:
+                cause.append("Edificio da verificare")
+            for tipo, oggetto in (("Edificio", edificio), ("Piano", piano), ("Stanza", stanza)):
+                if oggetto.indisponibile or any(
+                    b.notte == notte and getattr(b, tipo.lower() + "_id") == oggetto.id for b in blocchi
+                ):
+                    cause.append(tipo + " indisponibile")
+            occupati = occupazioni.get((stanza.id, notte), 0)
+            celle.append({"notte": notte, "cause": cause, "occupati": occupati})
+        righe.append({"stanza": stanza, "celle": celle})
+    return templates.TemplateResponse(request=request, name="disponibilita_stanze.html", context={
+        "title": "Disponibilita stanze", "username": username, "edizione": edizione,
+        "edifici": edifici, "edificio": edificio, "piani": piani, "piano": piano,
+        "righe": righe, "notti": notti, "inizio": inizio, "fine": fine,
+        "token": crea_token_edizioni(username),
+    })
 
 
 def _richiedi_consultazione_stanze(request: Request, db: Session):
@@ -2638,10 +2763,51 @@ def scarica_riepilogo_stanze(request: Request, db: Session = Depends(get_db)):
 
 
 def _bozza_modificabile(db: Session, edizione_id: int) -> Edizione:
-    edizione = db.query(Edizione).filter(Edizione.id == edizione_id).with_for_update().one_or_none()
+    edizione = db.query(Edizione).populate_existing().filter(Edizione.id == edizione_id).with_for_update().one_or_none()
     if not edizione or edizione.stato != "bozza":
         raise HTTPException(status_code=404, detail="Bozza non trovata o non modificabile.")
     return edizione
+
+
+def _riepilogo_edifici(edifici: list[EdificioStanze]):
+    return [{
+        "id": e.id, "nome": e.nome, "piani": len(e.piani),
+        "stanze": sum(len(p.stanze) for p in e.piani),
+        "posti": sum(s.capienza for p in e.piani for s in p.stanze),
+        "verifica": e.richiede_verifica,
+    } for e in edifici]
+
+
+@app.post("/edizioni/{edizione_id}/strutture/copia")
+def edizioni_copia_strutture(
+    edizione_id: int, dati: RichiestaCopiaStruttureBozza,
+    request: Request, db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(dati.token, username)
+    _bozza_modificabile(db, edizione_id)
+    origine = db.query(Edizione).populate_existing().filter_by(
+        id=dati.origine_id, stato="attiva",
+    ).with_for_update().one_or_none()
+    if origine is None:
+        raise HTTPException(status_code=409, detail="L'edizione di origine non e piu attiva. Ricarica il riepilogo.")
+    candidati = _edifici_edizione(db, origine.id)
+    scelti = [e for e in candidati if e.id in dati.edifici_ids]
+    presenti = _edifici_edizione(db, edizione_id)
+    if len(scelti) != len(dati.edifici_ids):
+        raise HTTPException(status_code=422, detail="Selezione edifici non valida per l'edizione attiva.")
+    nomi_presenti = {p.nome for p in presenti}
+    if any(e.nome in nomi_presenti for e in scelti):
+        raise HTTPException(status_code=409, detail="Un edificio selezionato e gia nella bozza. Ricarica il riepilogo.")
+    try:
+        _copia_strutture(db, scelti, edizione_id)
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Copia non completata. Nessun edificio copiato.") from exc
+    return {"ok": True, "copiati": len(scelti)}
 
 
 def _verifica_token_bozza(token: str, username: str) -> None:
@@ -2655,6 +2821,7 @@ def edizioni_pagina(request: Request, bozza: int | None = None, db: Session = De
     if redirect:
         return redirect
     edizioni = db.query(Edizione).order_by(Edizione.anno.desc(), Edizione.id.desc()).all()
+    attiva = next((e for e in edizioni if e.stato == "attiva"), None)
     selezionata = None
     periodi = {}
     tariffe = []
@@ -2678,6 +2845,9 @@ def edizioni_pagina(request: Request, bozza: int | None = None, db: Session = De
             "tariffe": tariffe,
             "token_edizioni": crea_token_edizioni(username),
             "fasce_tariffa": FASCE_TARIFFA,
+            "strutture_bozza": _riepilogo_edifici(_edifici_edizione(db, selezionata.id)) if selezionata else [],
+            "origine_strutture": attiva,
+            "strutture_candidate": _riepilogo_edifici(_edifici_edizione(db, attiva.id)) if selezionata and attiva else [],
         },
     )
 
@@ -2960,6 +3130,86 @@ def edizioni_cancellazione_risolvi(
     return RedirectResponse(url=f"/edizioni/{edizione_id}/cancella", status_code=303)
 
 
+def _valida_periodo_bozza(dati: PeriodoBozzaRequest):
+    if dati.tipo_evento not in TIPI_EVENTO_LABELS:
+        raise HTTPException(status_code=422, detail="Evento non valido.")
+    if dati.data_inizio and dati.data_fine and dati.data_fine < dati.data_inizio:
+        raise HTTPException(status_code=422, detail=f"{TIPI_EVENTO_LABELS[dati.tipo_evento]}: la data finale precede quella iniziale.")
+
+
+CAMPI_IMPORTO_BOZZA = (
+    "prezzo_notte", "prezzo_colazione", "prezzo_pranzo", "prezzo_cena",
+    "tetto_spesa_fascia", "sconto_giovani_percentuale",
+)
+
+
+def _valida_tariffa_bozza(db: Session, edizione_id: int, dati: TariffaBozzaRequest):
+    if dati.tipo_evento not in TIPI_EVENTO_LABELS or dati.fascia not in ("", *FASCE_TARIFFA):
+        raise HTTPException(status_code=422, detail="Evento o fascia non validi.")
+    tariffa = None
+    if dati.tariffa_id is not None:
+        tariffa = db.query(Tariffa).filter_by(id=dati.tariffa_id, edizione_id=edizione_id).one_or_none()
+        if tariffa is None:
+            raise HTTPException(status_code=404, detail="Tariffa della bozza non trovata.")
+    try:
+        valori = {nome: _parse_float_opt(getattr(dati, nome)) for nome in CAMPI_IMPORTO_BOZZA}
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Importo tariffa non valido.") from exc
+    if any(v is not None and not math.isfinite(v) for v in valori.values()):
+        raise HTTPException(status_code=422, detail="Importo tariffa non valido.")
+    return tariffa, valori
+
+
+def _imposta_periodo_bozza(db: Session, edizione_id: int, dati: PeriodoBozzaRequest):
+    periodo = db.query(PeriodoEvento).filter_by(
+        edizione_id=edizione_id, tipo_evento=dati.tipo_evento,
+    ).one_or_none()
+    if periodo is None:
+        periodo = PeriodoEvento(edizione_id=edizione_id, tipo_evento=dati.tipo_evento)
+        db.add(periodo)
+    periodo.data_inizio, periodo.data_fine = dati.data_inizio, dati.data_fine
+
+
+def _imposta_tariffa_bozza(db: Session, edizione_id: int, dati: TariffaBozzaRequest, tariffa, valori):
+    if tariffa is None:
+        tariffa = Tariffa(edizione_id=edizione_id)
+        db.add(tariffa)
+    for nome, valore in valori.items():
+        setattr(tariffa, nome, valore)
+    tariffa.tipo_evento, tariffa.fascia = dati.tipo_evento, dati.fascia or None
+    tariffa.attivo = dati.attivo
+    return tariffa
+
+
+@app.post("/edizioni/{edizione_id}/configurazione")
+def edizioni_salva_configurazione(
+    edizione_id: int, dati: RichiestaConfigurazioneBozza, request: Request,
+    db: Session = Depends(get_db),
+):
+    username, redirect = _richiedi_admin_attuale(request, db)
+    if redirect:
+        return redirect
+    _verifica_token_bozza(dati.token, username)
+    _bozza_modificabile(db, edizione_id)
+    for periodo in dati.periodi:
+        _valida_periodo_bozza(periodo)
+    tariffe_validate = [_valida_tariffa_bozza(db, edizione_id, t) for t in dati.tariffe]
+    try:
+        for periodo in dati.periodi:
+            _imposta_periodo_bozza(db, edizione_id, periodo)
+        tariffe = [
+            _imposta_tariffa_bozza(db, edizione_id, dati_tariffa, tariffa, valori)
+            for dati_tariffa, (tariffa, valori) in zip(dati.tariffe, tariffe_validate)
+        ]
+        db.flush()
+        ids = [t.id for t in tariffe]
+        db.commit()
+    except IntegrityError as exc:
+        db.rollback()
+        raise HTTPException(status_code=409, detail="Salvataggio non completato. Nessuna modifica applicata.") from exc
+    return {"ok": True, "tariffe_ids": ids}
+
+
 @app.post("/edizioni/{edizione_id}/periodi/{tipo_evento}")
 def edizioni_salva_periodo(
     edizione_id: int,
@@ -2975,16 +3225,9 @@ def edizioni_salva_periodo(
         return redirect
     _verifica_token_bozza(token, username)
     _bozza_modificabile(db, edizione_id)
-    if tipo_evento not in TIPI_EVENTO_LABELS:
-        raise HTTPException(status_code=422, detail="Evento non valido.")
-    if data_inizio and data_fine and data_fine < data_inizio:
-        raise HTTPException(status_code=422, detail="La data finale precede quella iniziale.")
-    periodo = db.query(PeriodoEvento).filter_by(edizione_id=edizione_id, tipo_evento=tipo_evento).one_or_none()
-    if periodo is None:
-        periodo = PeriodoEvento(edizione_id=edizione_id, tipo_evento=tipo_evento)
-        db.add(periodo)
-    periodo.data_inizio = data_inizio
-    periodo.data_fine = data_fine
+    dati = PeriodoBozzaRequest(tipo_evento=tipo_evento, data_inizio=data_inizio, data_fine=data_fine)
+    _valida_periodo_bozza(dati)
+    _imposta_periodo_bozza(db, edizione_id, dati)
     db.commit()
     return RedirectResponse(url=f"/edizioni?bozza={edizione_id}", status_code=303)
 
@@ -2996,7 +3239,7 @@ def edizioni_salva_tariffa(
     token: str = Form(...),
     tipo_evento: str = Form(...),
     fascia: str = Form(""),
-    tariffa_id: int | None = Form(None),
+    tariffa_id: int | None = Form(None, gt=0),
     prezzo_notte: str = Form(""),
     prezzo_colazione: str = Form(""),
     prezzo_pranzo: str = Form(""),
@@ -3011,33 +3254,15 @@ def edizioni_salva_tariffa(
         return redirect
     _verifica_token_bozza(token, username)
     _bozza_modificabile(db, edizione_id)
-    if tipo_evento not in TIPI_EVENTO_LABELS or fascia not in ("", *FASCE_TARIFFA):
-        raise HTTPException(status_code=422, detail="Evento o fascia non validi.")
-    if tariffa_id is None:
-        tariffa = Tariffa(edizione_id=edizione_id)
-        db.add(tariffa)
-    else:
-        tariffa = db.query(Tariffa).filter_by(id=tariffa_id, edizione_id=edizione_id).one_or_none()
-        if tariffa is None:
-            raise HTTPException(status_code=404, detail="Tariffa della bozza non trovata.")
-    try:
-        valori = {
-            "prezzo_notte": _parse_float_opt(prezzo_notte),
-            "prezzo_colazione": _parse_float_opt(prezzo_colazione),
-            "prezzo_pranzo": _parse_float_opt(prezzo_pranzo),
-            "prezzo_cena": _parse_float_opt(prezzo_cena),
-            "tetto_spesa_fascia": _parse_float_opt(tetto_spesa_fascia),
-            "sconto_giovani_percentuale": _parse_float_opt(sconto_giovani_percentuale),
-        }
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail="Importo tariffa non valido.") from exc
-    if any(valore is not None and not math.isfinite(valore) for valore in valori.values()):
-        raise HTTPException(status_code=422, detail="Importo tariffa non valido.")
-    for nome, valore in valori.items():
-        setattr(tariffa, nome, valore)
-    tariffa.tipo_evento = tipo_evento
-    tariffa.fascia = fascia or None
-    tariffa.attivo = attivo is not None
+    dati = TariffaBozzaRequest(
+        tipo_evento=tipo_evento, fascia=fascia, tariffa_id=tariffa_id,
+        prezzo_notte=prezzo_notte, prezzo_colazione=prezzo_colazione,
+        prezzo_pranzo=prezzo_pranzo, prezzo_cena=prezzo_cena,
+        tetto_spesa_fascia=tetto_spesa_fascia, sconto_giovani_percentuale=sconto_giovani_percentuale,
+        attivo=attivo is not None,
+    )
+    tariffa, valori = _valida_tariffa_bozza(db, edizione_id, dati)
+    _imposta_tariffa_bozza(db, edizione_id, dati, tariffa, valori)
     db.commit()
     return RedirectResponse(url=f"/edizioni?bozza={edizione_id}", status_code=303)
 
@@ -3073,6 +3298,7 @@ def edizioni_conferma_attivazione(
             "attiva": attiva,
             "periodi": periodi,
             "tariffe_count": tariffe_count,
+            "strutture_bozza": _riepilogo_edifici(_edifici_edizione(db, edizione_id)),
             "periodo_valido": any(_periodo_edizione_valido(p) for p in periodi),
             "token_edizioni": crea_token_edizioni(username),
         },
